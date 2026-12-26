@@ -39,7 +39,7 @@ const sums = new Map(
     }),
 );
 
-const BASE = `https://github.com/voxelkloud/voxelkloud/releases/download/cli-v${version}`;
+const BASE = `https://github.com/voxelkloud/cli/releases/download/cli-v${version}`;
 
 function asset(target) {
   const name = `voxelkloud-${version}-${target}.tar.gz`;

@@ -42,7 +42,7 @@ cargo install voxelkloud-cli
 brew install voxelkloud/tap/voxelkloud
 ```
 
-Or a static binary from the [releases](https://github.com/voxelkloud/voxelkloud/releases).
+Or a static binary from the [releases](https://github.com/voxelkloud/cli/releases).
 
 ## The browser packages
 
