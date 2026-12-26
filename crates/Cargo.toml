@@ -10,15 +10,15 @@ resolver = "2"
 members = ["voxelkloud-io", "voxelkloud-cli"]
 
 [workspace.package]
-version = "0.5.2"
+version = "1.0.0"
 edition = "2021"
-rust-version = "1.82"
+rust-version = "1.85"
 license = "MIT"
 repository = "https://github.com/voxelkloud/voxelkloud"
 homepage = "https://github.com/voxelkloud/voxelkloud"
 
 [workspace.dependencies]
-voxelkloud-io = { path = "voxelkloud-io", version = "0.5.2", default-features = false }
+voxelkloud-io = { path = "voxelkloud-io", version = "1.0.0", default-features = false }
 
 [profile.release]
 opt-level = 3
