@@ -36,12 +36,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Cross-compiled on the Intel image: on 26 December 2026 GitHub had no
-          # Apple silicon machine free, and gave up on the job after 15 minutes
-          # each time. The smoke test cannot run here, so the step after it
-          # checks what a wrong cross-compile would get wrong.
           - target: aarch64-apple-darwin
-            runner: macos-15-intel
+            runner: macos-15
           # A real Intel machine, so this binary is run before it ships. GitHub
           # drops x86_64 macOS with the macOS 15 image, in autumn 2027.
           - target: x86_64-apple-darwin
@@ -80,21 +76,6 @@ jobs:
         run: |
           ./target/${{ matrix.target }}/release/voxelkloud${{ runner.os == 'Windows' && '.exe' || '' }} --version
         shell: bash
-
-      # Apple silicon kills an unsigned binary at launch, so the linker's ad-hoc
-      # signature matters as much as the architecture.
-      - name: macOS binary has the right architecture and a valid signature
-        if: runner.os == 'macOS'
-        working-directory: crates
-        run: |
-          BIN=./target/${{ matrix.target }}/release/voxelkloud
-          WANT=${{ startsWith(matrix.target, 'aarch64') && 'arm64' || 'x86_64' }}
-          GOT="$(lipo -archs "$BIN")"
-          echo "architecture: $GOT"
-          [ "$GOT" = "$WANT" ] || { echo "::error::expected $WANT, got $GOT"; exit 1; }
-          if [ "$WANT" = arm64 ]; then codesign --verify --strict --verbose=2 "$BIN"; fi
-          otool -l "$BIN" | grep -A4 LC_BUILD_VERSION
-          otool -L "$BIN"
 
       - uses: actions/upload-artifact@v4
         with:
