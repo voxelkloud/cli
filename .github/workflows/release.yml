@@ -37,13 +37,11 @@ jobs:
       matrix:
         include:
           - target: aarch64-apple-darwin
-            runner: macos-14
+            runner: macos-15
+          # A real Intel machine, so this binary is run before it ships. GitHub
+          # drops x86_64 macOS with the macOS 15 image, in autumn 2027.
           - target: x86_64-apple-darwin
-            # CROSS-COMPILED from Apple Silicon, because `macos-13` — the Intel
-            # image — has been retired: the job does not fail on it, it queues
-            # forever with no runner ever assigned. Xcode ships both SDKs, so
-            # `rustup target add` is all the cross needs.
-            runner: macos-14
+            runner: macos-15-intel
           # musl, statically linked: one Linux artefact that runs on Debian,
           # Alpine and a distroless container alike, with no glibc version to
           # be wrong about.
@@ -70,13 +68,6 @@ jobs:
       # The binary has to actually run on the machine that built it: a
       # cross-compile that links against the wrong libc produces a file that
       # only fails on a user's machine.
-      #
-      # Which is exactly the coverage x86_64 macOS LOSES here. With the Intel
-      # image retired that binary is now cross-compiled from ARM, and GitHub's
-      # ARM macOS images ship without Rosetta, so the runner cannot exec it.
-      # Skipping is honest; pretending would be worse. It is the one target
-      # whose binary reaches users unexecuted, and it wants a real Mac before a
-      # release goes out.
       - name: Smoke test
         if: >-
           (startsWith(matrix.target, 'x86_64') && runner.arch == 'X64') ||
