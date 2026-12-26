@@ -62,17 +62,22 @@ fn attributes(manifest: &Value) -> Vec<(String, String, u64, u64)> {
 #[test]
 fn our_potree_output_agrees_with_potreeconverters_on_the_same_file() {
     let source = repo().join("demo/potree/pointclouds/lion_takanawa.copc.laz");
-    if !source.exists() {
-        eprintln!("skipping: {} is not present", source.display());
-        return;
+    let recording = repo().join("packages/format-potree/src/__fixtures__/brotli.metadata.json");
+    for needed in [&source, &recording] {
+        if !needed.exists() {
+            eprintln!("skipping: {} is not present", needed.display());
+            return;
+        }
     }
-    let oracle = read_json(
-        &repo().join("packages/format-potree/src/__fixtures__/brotli.metadata.json"),
-    );
+    let oracle = read_json(&recording);
 
     let out = std::env::temp_dir().join(format!("voxelkloud-oracle-potree-{}", std::process::id()));
     std::fs::remove_dir_all(&out).ok();
-    let options = ConvertOptions::new(vec![source], out.clone(), OutputFormat::PotreeV2(voxelkloud_io::write::potree::PotreeEncoding::Default));
+    let options = ConvertOptions::new(
+        vec![source],
+        out.clone(),
+        OutputFormat::PotreeV2(voxelkloud_io::write::potree::PotreeEncoding::Default),
+    );
     convert(&options, &mut |_, _| {}).expect("converts");
     let ours = read_json(&out.join("metadata.json"));
 
@@ -128,17 +133,22 @@ fn our_potree_output_agrees_with_potreeconverters_on_the_same_file() {
 #[test]
 fn report_the_shape_difference_against_potreeconverter() {
     let source = repo().join("demo/potree/pointclouds/lion_takanawa.copc.laz");
-    if !source.exists() {
-        eprintln!("skipping: {} is not present", source.display());
-        return;
+    let recording = repo().join("packages/format-potree/src/__fixtures__/brotli.metadata.json");
+    for needed in [&source, &recording] {
+        if !needed.exists() {
+            eprintln!("skipping: {} is not present", needed.display());
+            return;
+        }
     }
-    let oracle = read_json(
-        &repo().join("packages/format-potree/src/__fixtures__/brotli.metadata.json"),
-    );
+    let oracle = read_json(&recording);
 
     let out = std::env::temp_dir().join(format!("voxelkloud-oracle-shape-{}", std::process::id()));
     std::fs::remove_dir_all(&out).ok();
-    let options = ConvertOptions::new(vec![source], out.clone(), OutputFormat::PotreeV2(voxelkloud_io::write::potree::PotreeEncoding::Default));
+    let options = ConvertOptions::new(
+        vec![source],
+        out.clone(),
+        OutputFormat::PotreeV2(voxelkloud_io::write::potree::PotreeEncoding::Default),
+    );
     let report = convert(&options, &mut |_, _| {}).expect("converts");
     let ours = read_json(&out.join("metadata.json"));
 
@@ -164,7 +174,10 @@ fn report_the_shape_difference_against_potreeconverter() {
         "firstChunkSize  {:>10}      {:>10}",
         ours["hierarchy"]["firstChunkSize"], oracle["hierarchy"]["firstChunkSize"]
     );
-    println!("nodes           {:>10}      {:>10}", report.write.nodes, "—");
+    println!(
+        "nodes           {:>10}      {:>10}",
+        report.write.nodes, "—"
+    );
 
     std::fs::remove_dir_all(&out).ok();
 }

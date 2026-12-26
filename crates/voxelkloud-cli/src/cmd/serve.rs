@@ -81,7 +81,10 @@ pub fn run(args: &Args, out: &Output) -> Result<bool> {
     out.field("cors", &args.cors);
     out.field("ranges", "yes, single range, suffix ranges included");
     if args.cache > 0 {
-        out.field("cache", format!("public, max-age={}, immutable", args.cache));
+        out.field(
+            "cache",
+            format!("public, max-age={}, immutable", args.cache),
+        );
     }
     out.line("");
     out.note("Ctrl-C to stop.");
@@ -272,11 +275,16 @@ fn handle_request(
     // Only single ranges. It is the only form a browser `fetch` issues and the
     // only one any format here needs; multipart would be code nothing runs.
     let Some((start, end)) = parse_range(&range, size) else {
-        let headers = [(
-            "Content-Range".to_string(),
-            format!("bytes */{size}"),
-        )];
-        respond(writer, 416, "Range Not Satisfiable", config, &headers, None, keep_alive)?;
+        let headers = [("Content-Range".to_string(), format!("bytes */{size}"))];
+        respond(
+            writer,
+            416,
+            "Range Not Satisfiable",
+            config,
+            &headers,
+            None,
+            keep_alive,
+        )?;
         return Ok(keep_alive);
     };
 
@@ -290,7 +298,15 @@ fn handle_request(
             format!("bytes {start}-{end}/{size}"),
         ),
     ];
-    respond(writer, 206, "Partial Content", config, &headers, None, keep_alive)?;
+    respond(
+        writer,
+        206,
+        "Partial Content",
+        config,
+        &headers,
+        None,
+        keep_alive,
+    )?;
     if method == "GET" {
         file.seek(SeekFrom::Start(start))?;
         std::io::copy(&mut file.take(length), writer)?;
@@ -382,7 +398,10 @@ fn listing(
     if index.is_file() {
         let body = std::fs::read(&index)?;
         let headers = [
-            ("Content-Type".to_string(), "text/html; charset=utf-8".to_string()),
+            (
+                "Content-Type".to_string(),
+                "text/html; charset=utf-8".to_string(),
+            ),
             ("Content-Length".to_string(), body.len().to_string()),
         ];
         respond(writer, 200, "OK", config, &headers, None, keep_alive)?;
@@ -419,7 +438,10 @@ fn listing(
     body.push_str("</table>");
 
     let headers = [
-        ("Content-Type".to_string(), "text/html; charset=utf-8".to_string()),
+        (
+            "Content-Type".to_string(),
+            "text/html; charset=utf-8".to_string(),
+        ),
         ("Content-Length".to_string(), body.len().to_string()),
     ];
     respond(writer, 200, "OK", config, &headers, None, keep_alive)?;
@@ -438,10 +460,21 @@ fn respond_text(
 ) -> std::io::Result<()> {
     let body = format!("{status} {reason}\n");
     let headers = [
-        ("Content-Type".to_string(), "text/plain; charset=utf-8".to_string()),
+        (
+            "Content-Type".to_string(),
+            "text/plain; charset=utf-8".to_string(),
+        ),
         ("Content-Length".to_string(), body.len().to_string()),
     ];
-    respond(writer, status, reason, config, &headers, Some(&body), keep_alive)
+    respond(
+        writer,
+        status,
+        reason,
+        config,
+        &headers,
+        Some(&body),
+        keep_alive,
+    )
 }
 
 fn respond(

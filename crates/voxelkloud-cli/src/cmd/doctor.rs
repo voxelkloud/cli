@@ -136,12 +136,29 @@ pub fn run(args: &Args, out: &Output) -> Result<bool> {
     };
     manifest_checks(&info, &mut findings);
 
-    let worst = findings.iter().map(|f| f.level).max().unwrap_or(Level::Pass);
+    let worst = findings
+        .iter()
+        .map(|f| f.level)
+        .max()
+        .unwrap_or(Level::Pass);
 
     if out.json {
-        out.json(&document(&args.target, &info, hierarchy.as_ref(), &findings, worst));
+        out.json(&document(
+            &args.target,
+            &info,
+            hierarchy.as_ref(),
+            &findings,
+            worst,
+        ));
     } else {
-        print(out, &args.target, &info, hierarchy.as_ref(), &findings, worst);
+        print(
+            out,
+            &args.target,
+            &info,
+            hierarchy.as_ref(),
+            &findings,
+            worst,
+        );
     }
     Ok(worst < Level::Fail)
 }
@@ -185,7 +202,10 @@ fn transport_checks(store: &HttpStore, url: &str, origin: &str, findings: &mut V
             findings.push(Finding::pass(
                 "range",
                 "byte ranges",
-                format!("206 Partial Content, {} bytes, Content-Range: {range}", ranged.body_len()),
+                format!(
+                    "206 Partial Content, {} bytes, Content-Range: {range}",
+                    ranged.body_len()
+                ),
             ));
             if ranged.body_len() != 16 {
                 findings.push(Finding::warn(
@@ -385,7 +405,11 @@ fn manifest_checks(info: &CloudInfo, findings: &mut Vec<Finding>) {
             format!(
                 "A bare {} carries no hierarchy, so there is nothing to stream: a viewer \
                  must download all {} of it before the first point appears.",
-                if info.encoding.as_deref() == Some("laszip") { "LAZ" } else { "LAS" },
+                if info.encoding.as_deref() == Some("laszip") {
+                    "LAZ"
+                } else {
+                    "LAS"
+                },
                 info.data_bytes.map(bytes).unwrap_or_else(|| "of".into())
             ),
             "Convert it: `voxelkloud convert <file> -o out.copc.laz`.",
@@ -464,7 +488,10 @@ fn shape_checks(info: &CloudInfo, stats: &HierarchyStats, findings: &mut Vec<Fin
             findings.push(Finding::warn(
                 "large-nodes",
                 "the nodes are large",
-                format!("{} each on average. The first frame waits on a whole one.", bytes(average)),
+                format!(
+                    "{} each on average. The first frame waits on a whole one.",
+                    bytes(average)
+                ),
                 "Convert with a smaller node size.",
             ));
         } else {
@@ -504,7 +531,11 @@ fn shape_checks(info: &CloudInfo, stats: &HierarchyStats, findings: &mut Vec<Fin
                 count(stats.nodes),
                 bytes(stats.hierarchy_bytes),
                 stats.hierarchy_requests,
-                if stats.hierarchy_requests == 1 { "" } else { "s" }
+                if stats.hierarchy_requests == 1 {
+                    ""
+                } else {
+                    "s"
+                }
             ),
         ));
     }
@@ -523,7 +554,10 @@ fn print(
     out.field("format", info.format.title());
     out.field("points", count(info.point_count));
     if let Some(stats) = hierarchy {
-        out.field("nodes", format!("{}, depth {}", count(stats.nodes), stats.depth));
+        out.field(
+            "nodes",
+            format!("{}, depth {}", count(stats.nodes), stats.depth),
+        );
     }
     out.line("");
 
@@ -538,7 +572,10 @@ fn print(
             out.line(format!("        {}", finding.detail));
         }
         if !finding.fix.is_empty() {
-            out.line(format!("        {}", out.dim(&format!("fix: {}", finding.fix))));
+            out.line(format!(
+                "        {}",
+                out.dim(&format!("fix: {}", finding.fix))
+            ));
         }
         out.line("");
     }

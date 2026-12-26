@@ -38,10 +38,9 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::NotFormat { format, detail } => write!(f, "not {format}: {detail}"),
-            Self::Truncated { need, got, what } => write!(
-                f,
-                "{what} needs {need} bytes and the source has {got}"
-            ),
+            Self::Truncated { need, got, what } => {
+                write!(f, "{what} needs {need} bytes and the source has {got}")
+            }
             Self::Unsupported(what) => write!(f, "unsupported: {what}"),
             Self::Manifest { path, detail } => write!(f, "{path}: {detail}"),
             Self::Source(detail) => write!(f, "{detail}"),

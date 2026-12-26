@@ -33,7 +33,10 @@ pub trait ByteSource: Send + Sync {
     fn read_all(&self) -> Result<Vec<u8>> {
         let size = self.size()?;
         let len = usize::try_from(size).map_err(|_| {
-            Error::Unsupported(format!("{} is {size} bytes, too large to read at once", self.label()))
+            Error::Unsupported(format!(
+                "{} is {size} bytes, too large to read at once",
+                self.label()
+            ))
         })?;
         self.read_at(0, len)
     }
@@ -164,9 +167,7 @@ impl Store for FileStore {
     }
 
     fn exists(&self, relative: &str) -> bool {
-        self.resolve(relative)
-            .map(|p| p.is_file())
-            .unwrap_or(false)
+        self.resolve(relative).map(|p| p.is_file()).unwrap_or(false)
     }
 
     fn label(&self) -> String {

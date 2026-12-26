@@ -18,10 +18,15 @@ repository = "https://github.com/voxelkloud/voxelkloud"
 homepage = "https://github.com/voxelkloud/voxelkloud"
 
 [workspace.dependencies]
-voxelkloud-io = { path = "voxelkloud-io", version = "0.5.2" }
+voxelkloud-io = { path = "voxelkloud-io", version = "0.5.2", default-features = false }
 
 [profile.release]
 opt-level = 3
 lto = true
 codegen-units = 1
 strip = true
+
+# The codecs do the heavy lifting in the tests, and unoptimised they take
+# minutes. Our own crates keep their debug assertions and overflow checks.
+[profile.dev.package."*"]
+opt-level = 3

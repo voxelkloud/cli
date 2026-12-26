@@ -44,16 +44,20 @@ pub mod e57;
 
 // The write side. Reading a cloud needs none of this, and the wasm codec
 // package builds without it.
-#[cfg(feature = "laz")]
+#[cfg(any(feature = "laz", feature = "octree"))]
 pub mod build;
-#[cfg(feature = "laz")]
-pub mod read;
-#[cfg(feature = "laz")]
-pub mod record;
 #[cfg(all(feature = "laz", feature = "formats"))]
 pub mod convert;
 #[cfg(all(feature = "laz", feature = "formats"))]
 pub mod optimize;
+#[cfg(all(feature = "laz", feature = "formats"))]
+pub mod outlier;
+#[cfg(feature = "laz")]
+pub mod read;
+#[cfg(any(feature = "laz", feature = "octree"))]
+pub mod record;
+#[cfg(any(feature = "laz", feature = "octree"))]
+pub mod staging;
 // The writers. COPC needs only the codec, which is what lets a browser build
 // produce one; Potree and EPT describe themselves in JSON and are gated with
 // the rest of the manifest formats, inside the module.

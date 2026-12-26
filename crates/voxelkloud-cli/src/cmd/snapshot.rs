@@ -48,9 +48,17 @@ pub struct Args {
 
 /// Elevation ramp: deep blue -> teal -> warm yellow, two lerped segments.
 fn ramp(t: f32) -> [u8; 3] {
-    const STOPS: [[f32; 3]; 3] = [[45.0, 50.0, 110.0], [55.0, 180.0, 140.0], [242.0, 220.0, 90.0]];
+    const STOPS: [[f32; 3]; 3] = [
+        [45.0, 50.0, 110.0],
+        [55.0, 180.0, 140.0],
+        [242.0, 220.0, 90.0],
+    ];
     let t = t.clamp(0.0, 1.0) * 2.0;
-    let (a, b, f) = if t < 1.0 { (STOPS[0], STOPS[1], t) } else { (STOPS[1], STOPS[2], t - 1.0) };
+    let (a, b, f) = if t < 1.0 {
+        (STOPS[0], STOPS[1], t)
+    } else {
+        (STOPS[1], STOPS[2], t - 1.0)
+    };
     [
         (a[0] + (b[0] - a[0]) * f) as u8,
         (a[1] + (b[1] - a[1]) * f) as u8,
@@ -80,7 +88,12 @@ pub fn run(args: &Args, out: &Output) -> Result<bool> {
 
     // The canonical record: 7 carries RGB, 6 does not. Same choice convert
     // makes, minus NIR — a thumbnail has no use for it.
-    let layout = RecordLayout::new(if scan.any_color { 7 } else { 6 }, 0, Vec::new(), Vec::new())?;
+    let layout = RecordLayout::new(
+        if scan.any_color { 7 } else { 6 },
+        0,
+        Vec::new(),
+        Vec::new(),
+    )?;
     let has_color = layout.has_color();
     let stride = layout.stride();
 
@@ -98,7 +111,12 @@ pub fn run(args: &Args, out: &Output) -> Result<bool> {
                 scan.offset,
             )?)
         } else {
-            Box::new(LasPointSource::open(&args.input, layout.clone(), scan.scale, scan.offset)?)
+            Box::new(LasPointSource::open(
+                &args.input,
+                layout.clone(),
+                scan.scale,
+                scan.offset,
+            )?)
         }
     };
 

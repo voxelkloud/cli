@@ -10,6 +10,8 @@
 //! against the file's own tree without failing, so it is pinned to the
 //! reference implementation rather than re-derived.
 
+use std::collections::{HashMap, HashSet};
+
 use crate::bounds::Bounds;
 
 /// Bit convention confirmed against `demo/potree`'s `createChildAABB`
@@ -137,7 +139,8 @@ impl OctreeKey {
         name.push('r');
         for depth in 0..self.level {
             let shift = self.level - 1 - depth;
-            let index = ((self.x >> shift & 1) << 2) | ((self.y >> shift & 1) << 1) | (self.z >> shift & 1);
+            let index =
+                ((self.x >> shift & 1) << 2) | ((self.y >> shift & 1) << 1) | (self.z >> shift & 1);
             name.push(char::from(b'0' + index as u8));
         }
         name
@@ -156,6 +159,34 @@ impl OctreeKey {
         }
         Some(key)
     }
+}
+
+/// Every parent's children, for every key given AND every ancestor of one.
+///
+/// Out of core a build can produce a cell's subtree without ever producing the
+/// node above it: the coarse levels come from a sample of the whole cloud, and
+/// a sample can miss a cell that later turns out to hold points. A hierarchy is
+/// a tree reached from its root, so a gap in the chain does not lose one entry,
+/// it loses the whole subtree under it. A key in this map that nothing wrote is
+/// such a gap, and a writer states it as a node with no points.
+pub fn children_with_ancestors(
+    keys: impl IntoIterator<Item = OctreeKey>,
+) -> HashMap<OctreeKey, Vec<OctreeKey>> {
+    let mut children: HashMap<OctreeKey, Vec<OctreeKey>> = HashMap::new();
+    let mut pending: Vec<OctreeKey> = keys.into_iter().collect();
+    let mut seen: HashSet<OctreeKey> = pending.iter().copied().collect();
+    while let Some(key) = pending.pop() {
+        if let Some(parent) = key.parent() {
+            children.entry(parent).or_default().push(key);
+            if seen.insert(parent) {
+                pending.push(parent);
+            }
+        }
+    }
+    for list in children.values_mut() {
+        list.sort();
+    }
+    children
 }
 
 /// Interleave three 10-bit integers into a 30-bit Morton code.

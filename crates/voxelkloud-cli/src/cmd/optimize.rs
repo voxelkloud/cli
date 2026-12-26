@@ -61,14 +61,11 @@ pub fn run(args: &Args, out: &Output) -> Result<bool> {
         }
     };
 
-    if args.output.exists() {
-        if !args.force {
-            return Err(Error::Source(format!(
-                "{} already exists. Pass --force to overwrite it.",
-                args.output.display()
-            )));
-        }
-        std::fs::remove_dir_all(&args.output).map_err(Error::Io)?;
+    if args.output.exists() && !args.force {
+        return Err(Error::Source(format!(
+            "{} already exists. Pass --force to overwrite it.",
+            args.output.display()
+        )));
     }
 
     let mut options = OptimizeOptions::new(args.input.clone(), args.output.clone());
@@ -121,7 +118,11 @@ pub fn run(args: &Args, out: &Output) -> Result<bool> {
         out.heading(&format!("wrote {}", args.output.display()));
         out.field(
             "nodes",
-            format!("{} kept, {} points", count(report.nodes), count(report.points)),
+            format!(
+                "{} kept, {} points",
+                count(report.nodes),
+                count(report.points)
+            ),
         );
         if report.encoding_before != report.encoding_after {
             out.field(

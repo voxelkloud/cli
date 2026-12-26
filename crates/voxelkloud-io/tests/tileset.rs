@@ -48,10 +48,26 @@ fn reads_a_tileset_py3dtiles_wrote() {
     // has to land on the SOURCE cloud's extent — which laspy reports as
     // -4.99..-0.79, 1.04..6.72, -3.45..1.12. The two came through completely
     // different code, so agreement is evidence.
-    assert!((info.bounds.min[0] - -4.99).abs() < 0.01, "{:?}", info.bounds);
-    assert!((info.bounds.max[0] - -0.79).abs() < 0.01, "{:?}", info.bounds);
-    assert!((info.bounds.min[1] - 1.04).abs() < 0.01, "{:?}", info.bounds);
-    assert!((info.bounds.max[2] - 1.12).abs() < 0.01, "{:?}", info.bounds);
+    assert!(
+        (info.bounds.min[0] - -4.99).abs() < 0.01,
+        "{:?}",
+        info.bounds
+    );
+    assert!(
+        (info.bounds.max[0] - -0.79).abs() < 0.01,
+        "{:?}",
+        info.bounds
+    );
+    assert!(
+        (info.bounds.min[1] - 1.04).abs() < 0.01,
+        "{:?}",
+        info.bounds
+    );
+    assert!(
+        (info.bounds.max[2] - 1.12).abs() < 0.01,
+        "{:?}",
+        info.bounds
+    );
 
     // A tileset declares no point counts, and this says so rather than leaving
     // a zero that reads like a fact.
@@ -138,7 +154,10 @@ fn follows_an_external_tileset_and_resolves_against_the_right_document() {
         return;
     }
     let stats = open_path(&dir).unwrap().hierarchy().unwrap();
-    assert!(stats.hierarchy_requests >= 2, "the external one was read too");
+    assert!(
+        stats.hierarchy_requests >= 2,
+        "the external one was read too"
+    );
     assert!(stats.nodes >= 6);
     assert!(
         !stats

@@ -39,8 +39,8 @@ struct Scratch(PathBuf);
 
 impl Scratch {
     fn new(name: &str) -> Self {
-        let dir = std::env::temp_dir()
-            .join(format!("voxelkloud-optimize-{name}-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("voxelkloud-optimize-{name}-{}", std::process::id()));
         std::fs::remove_dir_all(&dir).ok();
         std::fs::create_dir_all(&dir).expect("scratch");
         Self(dir)
@@ -173,7 +173,12 @@ fn dropping_an_attribute_removes_exactly_that_attribute() {
         .map(|a| a.name.as_str())
         .filter(|name| *name != "gps-time")
         .collect();
-    let got: Vec<&str> = after.info().attributes.iter().map(|a| a.name.as_str()).collect();
+    let got: Vec<&str> = after
+        .info()
+        .attributes
+        .iter()
+        .map(|a| a.name.as_str())
+        .collect();
     assert_eq!(kept, got);
     assert_eq!(nodes(&source), nodes(&out), "dropping a field moved a node");
 }
@@ -192,9 +197,12 @@ fn position_survives_a_request_to_drop_it() {
 
     assert!(report.dropped.is_empty());
     assert!(report.warnings.iter().any(|w| w.code == "position-kept"));
-    assert!(open_path(&out).expect("opens").info().attribute("position").is_some());
+    assert!(open_path(&out)
+        .expect("opens")
+        .info()
+        .attribute("position")
+        .is_some());
 }
-
 
 /// Every proxy record names the count of the node it stands for.
 ///
@@ -230,7 +238,10 @@ fn proxy_records_carry_the_point_count_of_the_node_they_stand_for() {
         }
         proxies += 1;
         let target = u64_at(at + 6) as usize;
-        assert!(target + RECORD <= bytes.len(), "a proxy points past the file");
+        assert!(
+            target + RECORD <= bytes.len(),
+            "a proxy points past the file"
+        );
         assert_eq!(
             count_at(at),
             count_at(target),

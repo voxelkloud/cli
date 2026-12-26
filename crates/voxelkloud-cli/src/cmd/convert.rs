@@ -22,7 +22,7 @@ use crate::out::{bytes, count, millis, Output};
 
 #[derive(ClapArgs)]
 pub struct Args {
-    /// LAS, LAZ, COPC or E57 files. Several are merged into one cloud.
+    /// LAS, LAZ, COPC or E57 files. Several compatible inputs are merged.
     #[arg(required = true)]
     pub inputs: Vec<PathBuf>,
 
@@ -59,6 +59,25 @@ pub struct Args {
     /// Overwrite the output if it is already there.
     #[arg(long)]
     pub force: bool,
+
+    /// Drop points with too few neighbours nearby — cleans up the isolated
+    /// noise a live capture leaves behind when ARKit abandons a feature
+    /// mid-scan. Off by default: nothing else here deletes data silently, and
+    /// a real scan's genuinely sparse regions are not what this targets.
+    #[arg(long)]
+    pub outlier_filter: bool,
+
+    /// Neighbour search radius in CRS units, when `--outlier-filter` is set.
+    #[arg(long, default_value_t = voxelkloud_io::outlier::OutlierFilter::CAPTURE_DEFAULT.radius)]
+    pub outlier_radius: f64,
+
+    /// Minimum neighbours within that radius to keep a point, when
+    /// `--outlier-filter` is set.
+    #[arg(
+        long,
+        default_value_t = voxelkloud_io::outlier::OutlierFilter::CAPTURE_DEFAULT.min_neighbors
+    )]
+    pub outlier_min_neighbors: u32,
 }
 
 pub fn run(args: &Args, out: &Output) -> Result<bool> {
@@ -70,18 +89,13 @@ pub fn run(args: &Args, out: &Output) -> Result<bool> {
         )));
     };
 
-    if args.output.exists() {
-        if !args.force {
-            return Err(Error::Source(format!(
-                "{} already exists. Pass --force to overwrite it.",
-                args.output.display()
-            )));
-        }
-        if args.output.is_dir() {
-            std::fs::remove_dir_all(&args.output).map_err(Error::Io)?;
-        } else {
-            std::fs::remove_file(&args.output).map_err(Error::Io)?;
-        }
+    // The library replaces a previous cloud, and only once the new one is
+    // complete. Nothing is deleted here.
+    if args.output.exists() && !args.force {
+        return Err(Error::Source(format!(
+            "{} already exists. Pass --force to overwrite it.",
+            args.output.display()
+        )));
     }
 
     let mut options = ConvertOptions::new(args.inputs.clone(), args.output.clone(), format);
@@ -90,10 +104,17 @@ pub fn run(args: &Args, out: &Output) -> Result<bool> {
     options.scale = args.scale.map(|s| [s, s, s]);
     options.memory_budget = (args.memory as usize).saturating_mul(1 << 20);
     options.scratch = args.scratch.clone();
+    options.outlier_filter = args
+        .outlier_filter
+        .then_some(voxelkloud_io::outlier::OutlierFilter {
+            radius: args.outlier_radius,
+            min_neighbors: args.outlier_min_neighbors,
+        });
 
     // Progress on stderr, and only when somebody is watching: a converter run
     // from a script should not fill a log with carriage returns.
-    let interactive = !out.quiet && !out.json && std::io::IsTerminal::is_terminal(&std::io::stderr());
+    let interactive =
+        !out.quiet && !out.json && std::io::IsTerminal::is_terminal(&std::io::stderr());
     let mut last = std::time::Instant::now();
     let mut progress = |done: u64, total: u64| {
         if !interactive || last.elapsed().as_millis() < 250 {
@@ -137,7 +158,11 @@ pub fn run(args: &Args, out: &Output) -> Result<bool> {
         out.field("points", count(report.write.points));
         out.field(
             "nodes",
-            format!("{}, depth {}", count(report.write.nodes), report.write.depth),
+            format!(
+                "{}, depth {}",
+                count(report.write.nodes),
+                report.write.depth
+            ),
         );
         out.field("size", bytes(report.write.bytes));
         out.field(

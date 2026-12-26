@@ -18,7 +18,7 @@ name = "voxelkloud"
 path = "src/main.rs"
 
 [dependencies]
-voxelkloud-io.workspace = true
+voxelkloud-io = { workspace = true, features = ["e57", "formats", "laz"] }
 clap = { version = "4", features = ["derive", "wrap_help"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -27,4 +27,6 @@ png = "0.17"
 # Blocking HTTP with rustls. No async runtime, because every request this makes
 # is one a human is waiting on, and no OpenSSL, because the release binaries are
 # static and cross-compiled.
-ureq = { version = "3", default-features = false, features = ["rustls"] }
+# Held at 3.4: from 3.6 on, the `rustls` feature brings aws-lc, a C library built
+# with CMake, and the Linux binaries are cross-compiled static musl.
+ureq = { version = "~3.4", default-features = false, features = ["rustls"] }

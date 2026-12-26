@@ -22,7 +22,7 @@ use serde_json::{json, Value};
 
 use crate::build::{BuiltNode, NodeSink};
 use crate::error::Result;
-use crate::octree::OctreeKey;
+use crate::octree::{children_with_ancestors, OctreeKey};
 use crate::record::at;
 use crate::warning::Warning;
 
@@ -97,7 +97,13 @@ enum Source {
 }
 
 fn field(name: &str, kind: &'static str, elements: usize, size: usize, source: Source) -> Field {
-    Field { name: name.to_string(), kind, elements, size, source }
+    Field {
+        name: name.to_string(),
+        kind,
+        elements,
+        size,
+        source,
+    }
 }
 
 /// The record Potree v2 will hold, in order.
@@ -123,22 +129,76 @@ fn fields(
         field("number of returns", "uint8", 1, 1, Source::NumberOfReturns),
     ];
     if legacy {
-        out.push(field("classification", "uint8", 1, 1, Source::Copy(at::CLASSIFICATION)));
-        out.push(field("scan angle rank", "uint8", 1, 1, Source::ScanAngleRank));
-        out.push(field("user data", "uint8", 1, 1, Source::Copy(at::USER_DATA)));
+        out.push(field(
+            "classification",
+            "uint8",
+            1,
+            1,
+            Source::Copy(at::CLASSIFICATION),
+        ));
+        out.push(field(
+            "scan angle rank",
+            "uint8",
+            1,
+            1,
+            Source::ScanAngleRank,
+        ));
+        out.push(field(
+            "user data",
+            "uint8",
+            1,
+            1,
+            Source::Copy(at::USER_DATA),
+        ));
     } else {
-        out.push(field("classification flags", "uint8", 1, 1, Source::ClassificationFlags));
-        out.push(field("classification", "uint8", 1, 1, Source::Copy(at::CLASSIFICATION)));
-        out.push(field("user data", "uint8", 1, 1, Source::Copy(at::USER_DATA)));
-        out.push(field("scan angle", "int16", 1, 2, Source::Copy(at::SCAN_ANGLE)));
+        out.push(field(
+            "classification flags",
+            "uint8",
+            1,
+            1,
+            Source::ClassificationFlags,
+        ));
+        out.push(field(
+            "classification",
+            "uint8",
+            1,
+            1,
+            Source::Copy(at::CLASSIFICATION),
+        ));
+        out.push(field(
+            "user data",
+            "uint8",
+            1,
+            1,
+            Source::Copy(at::USER_DATA),
+        ));
+        out.push(field(
+            "scan angle",
+            "int16",
+            1,
+            2,
+            Source::Copy(at::SCAN_ANGLE),
+        ));
     }
-    out.push(field("point source id", "uint16", 1, 2, Source::Copy(at::POINT_SOURCE_ID)));
+    out.push(field(
+        "point source id",
+        "uint16",
+        1,
+        2,
+        Source::Copy(at::POINT_SOURCE_ID),
+    ));
     // Eight bytes of zeros per point is a fifth of this record. A scan with no
     // time should not carry it, and a reader that meets a `min == max == 0`
     // gps-time warns about a degenerate range — correctly, and about a field
     // that should not have been written.
     if gps_time {
-        out.push(field("gps-time", "double", 1, 8, Source::Copy(at::GPS_TIME)));
+        out.push(field(
+            "gps-time",
+            "double",
+            1,
+            8,
+            Source::Copy(at::GPS_TIME),
+        ));
     }
     if color {
         out.push(field("rgb", "uint16", 3, 6, Source::Copy(at::RGB)));
@@ -348,7 +408,9 @@ impl PotreeWriter {
                     // reached only for a legacy source, where the angle WAS
                     // whole degrees before this pipeline widened it.
                     let angle = i16::from_le_bytes(
-                        record[at::SCAN_ANGLE..at::SCAN_ANGLE + 2].try_into().unwrap(),
+                        record[at::SCAN_ANGLE..at::SCAN_ANGLE + 2]
+                            .try_into()
+                            .unwrap(),
                     );
                     let degrees = (f64::from(angle) * 0.006).round();
                     if !(-128.0..=127.0).contains(&degrees) {
@@ -395,7 +457,10 @@ impl PotreeWriter {
         let metadata = self.metadata(hierarchy.0, hierarchy.1);
         std::fs::write(
             self.dir.join("metadata.json"),
-            format!("{}\n", serde_json::to_string_pretty(&metadata).unwrap_or_default()),
+            format!(
+                "{}\n",
+                serde_json::to_string_pretty(&metadata).unwrap_or_default()
+            ),
         )?;
 
         let bytes = [
@@ -543,27 +608,12 @@ fn brotli_width(f: &Field) -> usize {
 /// where its chunk went before its own chunk is written.
 pub fn hierarchy_bytes(written: &[Written]) -> (Vec<u8>, u64) {
     let index: HashMap<OctreeKey, &Written> = written.iter().map(|w| (w.key, w)).collect();
-    let mut children: HashMap<OctreeKey, Vec<OctreeKey>> = HashMap::new();
-    for node in written {
-        if let Some(parent) = node.key.parent() {
-            children.entry(parent).or_default().push(node.key);
-        }
-    }
-    for list in children.values_mut() {
-        list.sort();
-    }
+    let children = children_with_ancestors(index.keys().copied());
 
-    // The shallowest key, not the first node handed in. The tree writer emits
-    // parents before children so the two agree; `optimize` hands its nodes in
-    // FILE order, because reading a 372 MB octree.bin in the order it is stored
-    // beats seeking per node — and under the old assumption that produced a
-    // hierarchy seeded at whichever node happened to sit at offset zero, which
-    // reads back as a one-node cloud.
-    let root = written
-        .iter()
-        .map(|w| w.key)
-        .min_by_key(|key| (key.level, key.x, key.y, key.z))
-        .unwrap_or(OctreeKey::ROOT);
+    // The octree's root, whatever order the nodes were handed in: `optimize`
+    // passes them in FILE order, and an out-of-core build writes the coarse
+    // levels last.
+    let root = OctreeKey::ROOT;
     let mut buffer = Vec::new();
     let (_, first_chunk_size) = write_chunk(root, &index, &children, &mut buffer);
 

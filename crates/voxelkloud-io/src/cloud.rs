@@ -134,7 +134,12 @@ impl CloudInfo {
         }
     }
 
-    pub fn warn(&mut self, code: &'static str, path: impl Into<String>, message: impl Into<String>) {
+    pub fn warn(
+        &mut self,
+        code: &'static str,
+        path: impl Into<String>,
+        message: impl Into<String>,
+    ) {
         self.warnings.push(Warning::new(code, path, message));
     }
 
@@ -149,7 +154,9 @@ impl CloudInfo {
     }
 
     pub fn has_color(&self) -> bool {
-        self.attributes.iter().any(|a| a.role() == Some(crate::attribute::AttributeRole::Color))
+        self.attributes
+            .iter()
+            .any(|a| a.role() == Some(crate::attribute::AttributeRole::Color))
     }
 }
 

@@ -28,17 +28,17 @@
 //!     the tile `transform`. Absolute ECEF in float32 would quantise the planet
 //!     to half-metre steps.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, File};
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 
-use crate::build::{BuiltNode, NodeSink};
 use crate::bounds::Bounds;
+use crate::build::{BuiltNode, NodeSink};
 use crate::error::{Error, Result};
-use crate::octree::OctreeKey;
+use crate::octree::{children_with_ancestors, OctreeKey};
 use crate::record::at;
 
 use super::{WriteOptions, WriteReport};
@@ -58,7 +58,6 @@ pub struct TilesetWriter {
 }
 
 struct NodeEntry {
-    count: u64,
     /// The tile's own centre, which its `transform` carries.
     centre: [f64; 3],
     uri: String,
@@ -158,7 +157,13 @@ impl TilesetWriter {
             "content/{}-{}-{}-{}.glb",
             node.key.level, node.key.x, node.key.y, node.key.z
         );
-        let glb = build_glb(&positions, if has_color { Some(&colors) } else { None }, count, min, max);
+        let glb = build_glb(
+            &positions,
+            if has_color { Some(&colors) } else { None },
+            count,
+            min,
+            max,
+        );
         let path = self.dir.join(&name);
         let mut file = BufWriter::new(File::create(&path)?);
         file.write_all(&glb)?;
@@ -171,11 +176,7 @@ impl TilesetWriter {
         }
         self.nodes.insert(
             (node.key.level, node.key.x, node.key.y, node.key.z),
-            NodeEntry {
-                count: count as u64,
-                centre,
-                uri: name,
-            },
+            NodeEntry { centre, uri: name },
         );
         Ok(())
     }
@@ -185,12 +186,12 @@ impl TilesetWriter {
         // The root tile always exists, with or without content of its own: a
         // sparse octree can have an empty root over a populated subtree, and
         // dropping it would orphan everything below.
-        let root = self.tile(OctreeKey {
-            level: 0,
-            x: 0,
-            y: 0,
-            z: 0,
-        });
+        let children = children_with_ancestors(
+            self.nodes
+                .keys()
+                .map(|&(level, x, y, z)| OctreeKey::new(level, x, y, z)),
+        );
+        let root = self.tile(OctreeKey::ROOT, &children);
 
         let doc = json!({
             "asset": {
@@ -218,7 +219,7 @@ impl TilesetWriter {
     }
 
     /// One tile and, recursively, its children.
-    fn tile(&self, key: OctreeKey) -> Value {
+    fn tile(&self, key: OctreeKey, tree: &HashMap<OctreeKey, Vec<OctreeKey>>) -> Value {
         let cube = self.node_cube(key);
         let half = [
             (cube.max[0] - cube.min[0]) / 2.0,
@@ -235,18 +236,12 @@ impl TilesetWriter {
             |e| e.centre,
         );
 
-        let mut children = Vec::new();
-        for c in 0..8u32 {
-            let child = OctreeKey {
-                level: key.level + 1,
-                x: key.x * 2 + (c & 1),
-                y: key.y * 2 + ((c >> 1) & 1),
-                z: key.z * 2 + ((c >> 2) & 1),
-            };
-            if self.has_descendant(child) {
-                children.push(self.tile(child));
-            }
-        }
+        let children: Vec<Value> = tree
+            .get(&key)
+            .into_iter()
+            .flatten()
+            .map(|child| self.tile(*child, tree))
+            .collect();
 
         // The tile's own error is the spacing at its level: halving the cube
         // halves the distance between neighbouring points. A LEAF gets 0, which
@@ -290,28 +285,6 @@ impl TilesetWriter {
             tile["children"] = Value::Array(children);
         }
         tile
-    }
-
-    /// Whether a key or anything below it has points.
-    ///
-    /// A sparse octree has gaps in the middle: a node with no points of its own
-    /// may still have a populated descendant, and skipping it would orphan the
-    /// subtree.
-    fn has_descendant(&self, key: OctreeKey) -> bool {
-        let lo = (key.level, key.x, key.y, key.z);
-        if self.nodes.contains_key(&lo) {
-            return true;
-        }
-        for (level, x, y, z) in self.nodes.keys() {
-            if *level <= key.level {
-                continue;
-            }
-            let shift = level - key.level;
-            if (x >> shift, y >> shift, z >> shift) == (key.x, key.y, key.z) {
-                return true;
-            }
-        }
-        false
     }
 }
 

@@ -68,9 +68,9 @@ pub fn open_manifest(store: Arc<dyn Store>, manifest: &str, label: &str) -> Resu
     let bytes = store.open(manifest)?.read_all()?;
     let json: Value = serde_json::from_slice(&bytes)
         .map_err(|e| Error::not_format("3D Tiles", format!("{manifest} is not JSON: {e}")))?;
-    let obj = json.as_object().ok_or_else(|| {
-        Error::not_format("3D Tiles", format!("{manifest} is not a JSON object"))
-    })?;
+    let obj = json
+        .as_object()
+        .ok_or_else(|| Error::not_format("3D Tiles", format!("{manifest} is not a JSON object")))?;
 
     // `asset` plus a `root` that carries a `geometricError` is the pair no
     // other manifest here has. `asset` alone would also match a glTF, which is
@@ -119,22 +119,29 @@ pub fn open_manifest(store: Arc<dyn Store>, manifest: &str, label: &str) -> Resu
     let mut content_kinds = Vec::new();
     collect_kinds(json.get("root").unwrap(), &mut content_kinds);
 
-    let implicit = root.get("implicitTiling").and_then(Value::as_object).map(|it| {
-        let available = it
-            .get("availableLevels")
-            .and_then(Value::as_u64)
-            .or_else(|| it.get("maximumLevel").and_then(Value::as_u64).map(|m| m + 1))
-            .unwrap_or(0) as u32;
-        ImplicitSummary {
-            scheme: it
-                .get("subdivisionScheme")
-                .and_then(Value::as_str)
-                .unwrap_or("OCTREE")
-                .to_string(),
-            subtree_levels: it.get("subtreeLevels").and_then(Value::as_u64).unwrap_or(0) as u32,
-            available_levels: available,
-        }
-    });
+    let implicit = root
+        .get("implicitTiling")
+        .and_then(Value::as_object)
+        .map(|it| {
+            let available = it
+                .get("availableLevels")
+                .and_then(Value::as_u64)
+                .or_else(|| {
+                    it.get("maximumLevel")
+                        .and_then(Value::as_u64)
+                        .map(|m| m + 1)
+                })
+                .unwrap_or(0) as u32;
+            ImplicitSummary {
+                scheme: it
+                    .get("subdivisionScheme")
+                    .and_then(Value::as_str)
+                    .unwrap_or("OCTREE")
+                    .to_string(),
+                subtree_levels: it.get("subtreeLevels").and_then(Value::as_u64).unwrap_or(0) as u32,
+                available_levels: available,
+            }
+        });
 
     // Said out loud rather than left as a zero that reads like a fact.
     warnings.push(Warning::new(
@@ -159,7 +166,9 @@ pub fn open_manifest(store: Arc<dyn Store>, manifest: &str, label: &str) -> Resu
             None
         },
         spacing: root.get("geometricError").and_then(Value::as_f64),
-        levels: implicit.as_ref().map(|i| i.available_levels.saturating_sub(1)),
+        levels: implicit
+            .as_ref()
+            .map(|i| i.available_levels.saturating_sub(1)),
         encoding: content_kinds.first().cloned(),
         version: Some(version.clone()),
         data_bytes: None,
@@ -314,7 +323,11 @@ impl TilesetCloud {
         let available_levels = it
             .get("availableLevels")
             .and_then(Value::as_u64)
-            .or_else(|| it.get("maximumLevel").and_then(Value::as_u64).map(|m| m + 1))
+            .or_else(|| {
+                it.get("maximumLevel")
+                    .and_then(Value::as_u64)
+                    .map(|m| m + 1)
+            })
             .unwrap_or(0);
         let Some(template) = it
             .get("subtrees")
@@ -480,8 +493,10 @@ impl Subtree {
             .map(|vs| {
                 vs.iter()
                     .map(|v| {
-                        let offset = v.get("byteOffset").and_then(Value::as_u64).unwrap_or(0) as usize;
-                        let length = v.get("byteLength").and_then(Value::as_u64).unwrap_or(0) as usize;
+                        let offset =
+                            v.get("byteOffset").and_then(Value::as_u64).unwrap_or(0) as usize;
+                        let length =
+                            v.get("byteLength").and_then(Value::as_u64).unwrap_or(0) as usize;
                         binary
                             .get(offset..offset + length)
                             .map(<[u8]>::to_vec)
@@ -564,13 +579,21 @@ fn content_uris(tile: &Value) -> Vec<String> {
     let mut out = Vec::new();
     if let Some(contents) = tile.get("contents").and_then(Value::as_array) {
         for c in contents {
-            if let Some(uri) = c.get("uri").or_else(|| c.get("url")).and_then(Value::as_str) {
+            if let Some(uri) = c
+                .get("uri")
+                .or_else(|| c.get("url"))
+                .and_then(Value::as_str)
+            {
                 out.push(uri.to_string());
             }
         }
     }
     if let Some(c) = tile.get("content") {
-        if let Some(uri) = c.get("uri").or_else(|| c.get("url")).and_then(Value::as_str) {
+        if let Some(uri) = c
+            .get("uri")
+            .or_else(|| c.get("url"))
+            .and_then(Value::as_str)
+        {
             out.push(uri.to_string());
         }
     }

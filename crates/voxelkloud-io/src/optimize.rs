@@ -37,6 +37,7 @@ use crate::format::potree::PotreeCloud;
 use crate::format::{self, Cloud};
 use crate::octree::OctreeKey;
 use crate::source::{FileStore, Store};
+use crate::staging::StagedOutput;
 use crate::warning::Warning;
 use crate::write::morton;
 use crate::write::potree::{hierarchy_bytes, PotreeEncoding, Written};
@@ -154,7 +155,9 @@ pub fn optimize(
             report.warnings.push(Warning::new(
                 "no-such-attribute",
                 name.clone(),
-                format!("The cloud has no attribute named {name:?}, so nothing was dropped for it."),
+                format!(
+                    "The cloud has no attribute named {name:?}, so nothing was dropped for it."
+                ),
             ));
         }
     }
@@ -166,10 +169,12 @@ pub fn optimize(
     let total: u64 = nodes.iter().map(|n| n.points as u64).sum();
     let octree = store.open("octree.bin")?;
 
-    std::fs::create_dir_all(&options.output)?;
+    let staged = StagedOutput::new(&options.output, std::slice::from_ref(&options.input))?;
+    let output = staged.path();
+    std::fs::create_dir_all(output)?;
     let mut out_file = std::io::BufWriter::with_capacity(
         1 << 20,
-        std::fs::File::create(options.output.join("octree.bin"))?,
+        std::fs::File::create(output.join("octree.bin"))?,
     );
     let mut written: Vec<Written> = Vec::with_capacity(nodes.len());
     let mut at = 0u64;
@@ -238,15 +243,16 @@ pub fn optimize(
     }
 
     let (hierarchy, first_chunk_size) = hierarchy_bytes(&written);
-    std::fs::write(options.output.join("hierarchy.bin"), &hierarchy)?;
+    std::fs::write(output.join("hierarchy.bin"), &hierarchy)?;
     let metadata = rewrite_metadata(&potree, &keep, &report, first_chunk_size)?;
     std::fs::write(
-        options.output.join("metadata.json"),
+        output.join("metadata.json"),
         format!(
             "{}\n",
             serde_json::to_string_pretty(&metadata).unwrap_or_default()
         ),
     )?;
+    staged.publish()?;
 
     Ok(report)
 }
@@ -412,9 +418,8 @@ fn encode_brotli(
                     to.copy_from_slice(&morton::encode_position(x as u32, y as u32, z as u32));
                 }
                 Some(AttributeRole::Color) => {
-                    let channel = |i: usize| {
-                        u16::from_le_bytes(from[i * 2..i * 2 + 2].try_into().unwrap())
-                    };
+                    let channel =
+                        |i: usize| u16::from_le_bytes(from[i * 2..i * 2 + 2].try_into().unwrap());
                     to.copy_from_slice(&morton::encode_color(channel(0), channel(1), channel(2)));
                 }
                 None => to.copy_from_slice(from),
@@ -477,7 +482,10 @@ fn rewrite_metadata(
     let object = manifest
         .as_object_mut()
         .ok_or_else(|| Error::manifest("metadata.json", "the manifest is not a JSON object"))?;
-    object.insert("encoding".into(), Value::String(report.encoding_after.clone()));
+    object.insert(
+        "encoding".into(),
+        Value::String(report.encoding_after.clone()),
+    );
     if let Some(hierarchy) = object.get_mut("hierarchy").and_then(Value::as_object_mut) {
         hierarchy.insert("firstChunkSize".into(), Value::from(first_chunk_size));
         hierarchy.insert(

@@ -8,7 +8,7 @@
 
 use std::io::{Seek, SeekFrom, Write};
 
-use crate::error::Result;
+use crate::error::{Error, Result};
 
 /// Bytes of a LAS 1.4 public header block.
 pub const HEADER_SIZE: usize = 375;
@@ -23,6 +23,20 @@ pub const EVLR_HEADER_SIZE: usize = 60;
 /// reader to look for a GeoTIFF key directory that a 1.4 writer never wrote.
 pub const GLOBAL_ENCODING_WKT: u16 = 0b1_0000;
 
+/// Global encoding bit 0: GPS time is Adjusted Standard rather than week time.
+pub const GLOBAL_ENCODING_GPS_ADJUSTED: u16 = 0b1;
+
+/// Add canonical `records` to a header's points-by-return table.
+pub fn count_returns(records: &[u8], stride: usize, table: &mut [u64; 15]) {
+    for record in records.chunks_exact(stride) {
+        // Return numbers run from 1; a 0 is out of spec and has no slot.
+        let number = usize::from(record[crate::record::at::RETURNS] & 0x0f);
+        if number > 0 {
+            table[number - 1] += 1;
+        }
+    }
+}
+
 /// One record to be written, header and payload.
 pub struct OutVlr {
     pub user_id: String,
@@ -32,12 +46,7 @@ pub struct OutVlr {
 }
 
 impl OutVlr {
-    pub fn new(
-        user_id: &str,
-        record_id: u16,
-        description: &str,
-        data: Vec<u8>,
-    ) -> Self {
+    pub fn new(user_id: &str, record_id: u16, description: &str, data: Vec<u8>) -> Self {
         Self {
             user_id: user_id.to_string(),
             record_id,
@@ -81,6 +90,9 @@ pub struct OutHeader {
     /// would otherwise tell every reader to look for a record that is not
     /// there.
     pub wkt: bool,
+    /// Whether GPS times are Adjusted Standard GPS Time rather than seconds of
+    /// the week. Global encoding bit 0; getting it wrong misdates every point.
+    pub gps_adjusted: bool,
     /// Day of year and year, as the spec spells a creation date.
     pub creation: (u16, u16),
     /// Points by return, 15 slots. Zeros when unknown.
@@ -92,7 +104,14 @@ impl OutHeader {
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut b = vec![0u8; HEADER_SIZE];
         b[0..4].copy_from_slice(b"LASF");
-        write_u16(&mut b, 6, if self.wkt { GLOBAL_ENCODING_WKT } else { 0 });
+        let mut encoding = 0;
+        if self.wkt {
+            encoding |= GLOBAL_ENCODING_WKT;
+        }
+        if self.gps_adjusted {
+            encoding |= GLOBAL_ENCODING_GPS_ADJUSTED;
+        }
+        write_u16(&mut b, 6, encoding);
         b[24] = 1;
         b[25] = 4;
         write_fixed(&mut b, 26, 32, "voxelkloud");
@@ -135,10 +154,20 @@ impl OutHeader {
 }
 
 pub fn write_vlr<W: Write>(out: &mut W, vlr: &OutVlr) -> Result<()> {
+    // The length field is 16 bits. Truncating it would misplace every record
+    // after this one, and a source EVLR can be longer than that.
+    let length = u16::try_from(vlr.data.len()).map_err(|_| {
+        Error::Unsupported(format!(
+            "record {}/{} holds {} bytes, past the 65535 a VLR can",
+            vlr.user_id,
+            vlr.record_id,
+            vlr.data.len()
+        ))
+    })?;
     let mut header = vec![0u8; VLR_HEADER_SIZE];
     write_fixed(&mut header, 2, 16, &vlr.user_id);
     write_u16(&mut header, 18, vlr.record_id);
-    write_u16(&mut header, 20, vlr.data.len() as u16);
+    write_u16(&mut header, 20, length);
     write_fixed(&mut header, 22, 32, &vlr.description);
     out.write_all(&header)?;
     out.write_all(&vlr.data)?;
@@ -309,6 +338,7 @@ mod tests {
             evlr_count: 1,
             generator: "voxelkloud 0.1.0".to_string(),
             wkt: true,
+            gps_adjusted: true,
             creation: (200, 2026),
             points_by_return: [0; 15],
         };
@@ -332,6 +362,7 @@ mod tests {
         assert_eq!(read.vlr_count, 3);
         assert_eq!(read.evlr_offset, 900_000);
         assert_eq!(read.evlr_count, 1);
+        assert!(read.gps_adjusted);
     }
 
     #[test]
@@ -353,6 +384,7 @@ mod tests {
             evlr_count: 0,
             generator: String::new(),
             wkt: true,
+            gps_adjusted: true,
             creation: (1, 2026),
             points_by_return: [0; 15],
         };

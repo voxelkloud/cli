@@ -78,9 +78,7 @@ impl CopcInfo {
                 ),
             ));
         }
-        if info.root_hierarchy_size == 0
-            || info.root_hierarchy_size % COPC_ENTRY_SIZE as u64 != 0
-        {
+        if info.root_hierarchy_size == 0 || info.root_hierarchy_size % COPC_ENTRY_SIZE as u64 != 0 {
             return Err(Error::not_format(
                 "COPC",
                 format!(
@@ -169,4 +167,3 @@ pub fn parse_page(bytes: &[u8], at: &str) -> Result<Vec<Entry>> {
     }
     Ok(out)
 }
-

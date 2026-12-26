@@ -161,7 +161,12 @@ impl E57PointSource {
             // none, and writes white for it — the same choice `RecordConverter`
             // makes when it widens a colourless record, and for the same
             // reason: black reads as a shadow rather than as an absence.
-            let rgb = self.current.rgb.get(index).copied().unwrap_or([u16::MAX; 3]);
+            let rgb = self
+                .current
+                .rgb
+                .get(index)
+                .copied()
+                .unwrap_or([u16::MAX; 3]);
             for (channel, value) in rgb.into_iter().enumerate() {
                 let at = at::RGB + channel * 2;
                 record[at..at + 2].copy_from_slice(&value.to_le_bytes());

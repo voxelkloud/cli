@@ -43,10 +43,11 @@ const BASE_SIZE: [usize; 11] = [20, 28, 26, 34, 57, 63, 30, 36, 38, 59, 67];
 
 /// Point data record length, before extra bytes.
 pub fn las_base_size(format: u8) -> Result<usize> {
-    BASE_SIZE
-        .get(format as usize)
-        .copied()
-        .ok_or_else(|| Error::Unsupported(format!("LAS point data record format {format} is not one of 0-10")))
+    BASE_SIZE.get(format as usize).copied().ok_or_else(|| {
+        Error::Unsupported(format!(
+            "LAS point data record format {format} is not one of 0-10"
+        ))
+    })
 }
 
 fn scalar(
@@ -107,7 +108,15 @@ pub fn las_dimensions(format: u8) -> Result<Vec<LasDimension>> {
             max: vec![0.0; 3],
             description: "",
         },
-        scalar("intensity", AttributeType::Uint16, 12, u16_range.0, u16_range.1, "", 1),
+        scalar(
+            "intensity",
+            AttributeType::Uint16,
+            12,
+            u16_range.0,
+            u16_range.1,
+            "",
+            1,
+        ),
     ];
 
     if legacy {
@@ -118,10 +127,42 @@ pub fn las_dimensions(format: u8) -> Result<Vec<LasDimension>> {
         // The whole byte, flags included. PotreeConverter does the same for
         // legacy formats, and the synthetic/keypoint/withheld bits above class
         // 31 are almost never set in files that reach a viewer.
-        out.push(scalar("classification", AttributeType::Uint8, 15, u8_range.0, u8_range.1, "", 1));
-        out.push(scalar("scan angle rank", AttributeType::Int8, 16, &[-90.0], &[90.0], "degrees", 1));
-        out.push(scalar("user data", AttributeType::Uint8, 17, u8_range.0, u8_range.1, "", 1));
-        out.push(scalar("point source id", AttributeType::Uint16, 18, u16_range.0, u16_range.1, "", 1));
+        out.push(scalar(
+            "classification",
+            AttributeType::Uint8,
+            15,
+            u8_range.0,
+            u8_range.1,
+            "",
+            1,
+        ));
+        out.push(scalar(
+            "scan angle rank",
+            AttributeType::Int8,
+            16,
+            &[-90.0],
+            &[90.0],
+            "degrees",
+            1,
+        ));
+        out.push(scalar(
+            "user data",
+            AttributeType::Uint8,
+            17,
+            u8_range.0,
+            u8_range.1,
+            "",
+            1,
+        ));
+        out.push(scalar(
+            "point source id",
+            AttributeType::Uint16,
+            18,
+            u16_range.0,
+            u16_range.1,
+            "",
+            1,
+        ));
     } else {
         out.push(bits("return number", 14, 0, 4));
         out.push(bits("number of returns", 14, 4, 4));
@@ -129,8 +170,24 @@ pub fn las_dimensions(format: u8) -> Result<Vec<LasDimension>> {
         out.push(bits("scanner channel", 15, 4, 2));
         out.push(bits("scan direction flag", 15, 6, 1));
         out.push(bits("edge of flight line", 15, 7, 1));
-        out.push(scalar("classification", AttributeType::Uint8, 16, u8_range.0, u8_range.1, "", 1));
-        out.push(scalar("user data", AttributeType::Uint8, 17, u8_range.0, u8_range.1, "", 1));
+        out.push(scalar(
+            "classification",
+            AttributeType::Uint8,
+            16,
+            u8_range.0,
+            u8_range.1,
+            "",
+            1,
+        ));
+        out.push(scalar(
+            "user data",
+            AttributeType::Uint8,
+            17,
+            u8_range.0,
+            u8_range.1,
+            "",
+            1,
+        ));
         out.push(scalar(
             "scan angle",
             AttributeType::Int16,
@@ -140,7 +197,15 @@ pub fn las_dimensions(format: u8) -> Result<Vec<LasDimension>> {
             "0.006 degree increments",
             1,
         ));
-        out.push(scalar("point source id", AttributeType::Uint16, 20, u16_range.0, u16_range.1, "", 1));
+        out.push(scalar(
+            "point source id",
+            AttributeType::Uint16,
+            20,
+            u16_range.0,
+            u16_range.1,
+            "",
+            1,
+        ));
     }
 
     let gps_at = if legacy { 20 } else { 22 };
@@ -150,7 +215,15 @@ pub fn las_dimensions(format: u8) -> Result<Vec<LasDimension>> {
         true
     };
     if has_gps {
-        out.push(scalar("gps-time", AttributeType::Double, gps_at, &[0.0], &[0.0], "", 1));
+        out.push(scalar(
+            "gps-time",
+            AttributeType::Double,
+            gps_at,
+            &[0.0],
+            &[0.0],
+            "",
+            1,
+        ));
     }
 
     // Colour sits after GPS time where there is one. Format 2 is the only one
@@ -180,7 +253,15 @@ pub fn las_dimensions(format: u8) -> Result<Vec<LasDimension>> {
         ));
     }
     if format == 8 || format == 10 {
-        out.push(scalar("nir", AttributeType::Uint16, rgb_at + 6, u16_range.0, u16_range.1, "", 1));
+        out.push(scalar(
+            "nir",
+            AttributeType::Uint16,
+            rgb_at + 6,
+            u16_range.0,
+            u16_range.1,
+            "",
+            1,
+        ));
     }
 
     Ok(out)
@@ -244,8 +325,16 @@ mod tests {
             let dims = las_dimensions(format).unwrap();
             let has_rgb = dims.iter().any(|d| d.name == "rgb");
             let has_gps = dims.iter().any(|d| d.name == "gps-time");
-            assert_eq!(has_rgb, las_format_has_color(format), "format {format} colour");
-            assert_eq!(has_gps, las_format_has_gps_time(format), "format {format} gps");
+            assert_eq!(
+                has_rgb,
+                las_format_has_color(format),
+                "format {format} colour"
+            );
+            assert_eq!(
+                has_gps,
+                las_format_has_gps_time(format),
+                "format {format} gps"
+            );
         }
     }
 }

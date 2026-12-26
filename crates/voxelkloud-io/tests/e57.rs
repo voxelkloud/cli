@@ -14,12 +14,10 @@
 
 use std::path::{Path, PathBuf};
 
-use e57::{
-    E57Writer, Quaternion, Record, RecordDataType, RecordValue, Transform, Translation,
-};
+use e57::{E57Writer, Quaternion, Record, RecordDataType, RecordValue, Transform, Translation};
 use voxelkloud_io::cloud::FormatId;
-use voxelkloud_io::e57::E57Points;
 use voxelkloud_io::convert::{convert, scan, ConvertOptions, OutputFormat};
+use voxelkloud_io::e57::E57Points;
 use voxelkloud_io::format::{open_path, Cloud};
 use voxelkloud_io::read::las_points::LasPointSource;
 use voxelkloud_io::read::PointSource;
@@ -244,7 +242,14 @@ fn the_file_opens_as_an_e57_and_says_what_is_in_it() {
     let names: Vec<&str> = info.attributes.iter().map(|a| a.name.as_str()).collect();
     assert_eq!(
         names,
-        ["cartesianX", "cartesianY", "cartesianZ", "colorRed", "colorGreen", "colorBlue"]
+        [
+            "cartesianX",
+            "cartesianY",
+            "cartesianZ",
+            "colorRed",
+            "colorGreen",
+            "colorBlue"
+        ]
     );
 
     let Cloud::E57(e57) = &cloud else {
@@ -388,7 +393,10 @@ fn points_with_no_position_are_dropped_rather_than_written_at_the_origin() {
     let report = scan(std::slice::from_ref(&input)).expect("scans");
     assert_eq!(report.point_count, 6, "four of the ten carry no position");
     assert!(
-        report.warnings.iter().any(|w| w.code == "e57-invalid-points"),
+        report
+            .warnings
+            .iter()
+            .any(|w| w.code == "e57-invalid-points"),
         "and the conversion says so: {:?}",
         report.warnings
     );
@@ -499,10 +507,9 @@ fn sample(name: &str) -> Option<PathBuf> {
 /// in the middle of the scan.
 #[test]
 fn one_real_scan_stored_two_ways_reads_as_one_cloud() {
-    let (Some(cartesian), Some(spherical)) = (
-        sample("pumpACartesian.e57"),
-        sample("pumpASpherical.e57"),
-    ) else {
+    let (Some(cartesian), Some(spherical)) =
+        (sample("pumpACartesian.e57"), sample("pumpASpherical.e57"))
+    else {
         eprintln!("skipping: demo/data/e57/pump*.e57 are not present");
         return;
     };
@@ -606,6 +613,12 @@ fn an_e57_and_a_las_file_merge_into_one_cloud() {
     assert!((bounds.max[0] - 500_109.0).abs() < 0.01, "{bounds:?}");
     // The E57 has colour and the converted file does not, so the output keeps
     // the colour lane and the colourless half arrives white.
-    assert!(got.iter().any(|p| p.rgb == [u16::MAX; 3]), "the colourless half");
-    assert!(got.iter().any(|p| p.rgb[2] == 65535 && p.rgb[0] < 65535), "the lattice");
+    assert!(
+        got.iter().any(|p| p.rgb == [u16::MAX; 3]),
+        "the colourless half"
+    );
+    assert!(
+        got.iter().any(|p| p.rgb[2] == 65535 && p.rgb[0] < 65535),
+        "the lattice"
+    );
 }

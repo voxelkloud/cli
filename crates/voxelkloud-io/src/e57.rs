@@ -369,7 +369,10 @@ fn describe<T: Read + Seek>(reader: &E57Reader<T>, clouds: &[PointCloud]) -> E57
         guid: reader.guid().to_string(),
         library_version: reader.library_version().map(str::to_string),
         coordinate_metadata: reader.coordinate_metadata().map(str::to_string),
-        prototype: clouds.first().map(|c| prototype(&c.prototype)).unwrap_or_default(),
+        prototype: clouds
+            .first()
+            .map(|c| prototype(&c.prototype))
+            .unwrap_or_default(),
         warnings: Vec::new(),
     };
 
@@ -489,9 +492,11 @@ fn prototype(records: &[Record]) -> Vec<PrototypeField> {
                     f64::from(min.unwrap_or(0.0)),
                     f64::from(max.unwrap_or(0.0)),
                 ),
-                RecordDataType::Double { min, max } => {
-                    (AttributeType::Double, min.unwrap_or(0.0), max.unwrap_or(0.0))
-                }
+                RecordDataType::Double { min, max } => (
+                    AttributeType::Double,
+                    min.unwrap_or(0.0),
+                    max.unwrap_or(0.0),
+                ),
                 // Stored as an integer, read as what it decodes to. Both facts
                 // survive: the width says how it sits in the file, the domain
                 // says what it means.
@@ -604,9 +609,21 @@ fn pose_box(bounds: &Bounds, cloud: &PointCloud) -> Bounds {
     let mut min = [f64::INFINITY; 3];
     let mut max = [f64::NEG_INFINITY; 3];
     for corner in 0..8 {
-        let x = if corner & 1 == 0 { bounds.min[0] } else { bounds.max[0] };
-        let y = if corner & 2 == 0 { bounds.min[1] } else { bounds.max[1] };
-        let z = if corner & 4 == 0 { bounds.min[2] } else { bounds.max[2] };
+        let x = if corner & 1 == 0 {
+            bounds.min[0]
+        } else {
+            bounds.max[0]
+        };
+        let y = if corner & 2 == 0 {
+            bounds.min[1]
+        } else {
+            bounds.max[1]
+        };
+        let z = if corner & 4 == 0 {
+            bounds.min[2]
+        } else {
+            bounds.max[2]
+        };
         let moved = [
             r[0] * x + r[3] * y + r[6] * z + t.x,
             r[1] * x + r[4] * y + r[7] * z + t.y,

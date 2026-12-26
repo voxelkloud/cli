@@ -16,6 +16,13 @@
 //! after them, the hierarchy after that (it holds file offsets), and the header
 //! last of all — because until the hierarchy is written, its offset is not
 //! known. So the header is written twice, and the second one is the truth.
+//!
+//! When the points carry GPS time, a second EVLR follows the hierarchy: the
+//! temporal index ([`crate::las::copc_temporal`]). It costs one sort per node —
+//! the index is only meaningful over points ordered by time — and a few hundred
+//! bytes per node, and it is what lets a viewer show one pass of a multi-pass
+//! survey without decoding the others. A cloud whose times are all equal (a
+//! scan with no clock) gets no index: it would prune nothing.
 
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
@@ -29,12 +36,16 @@ use crate::error::{Error, Result};
 use crate::las::copc::{
     COPC_ENTRY_SIZE, COPC_HIERARCHY_RECORD_ID, COPC_INFO_RECORD_ID, COPC_INFO_SIZE, COPC_USER_ID,
 };
-use crate::octree::OctreeKey;
+use crate::las::copc_temporal::{
+    sample_times, write_entry, TemporalEntry, TemporalHeader, DEFAULT_TEMPORAL_STRIDE,
+    TEMPORAL_HEADER_SIZE, TEMPORAL_RECORD_ID, TEMPORAL_USER_ID,
+};
+use crate::octree::{children_with_ancestors, OctreeKey};
 use crate::record::at;
 
 use super::las_write::{
-    patch_header, projection_vlrs, write_evlr, write_f64, write_i32, write_u64, write_vlr,
-    OutHeader, OutVlr, HEADER_SIZE, VLR_HEADER_SIZE,
+    count_returns, patch_header, projection_vlrs, write_evlr, write_f64, write_i32, write_u64,
+    write_vlr, OutHeader, OutVlr, HEADER_SIZE, VLR_HEADER_SIZE,
 };
 use super::{WriteOptions, WriteReport};
 
@@ -54,10 +65,23 @@ const PAGE_LEVELS: u32 = 4;
 /// than it costs.
 const MIN_PAGE_NODES: usize = 32;
 
+/// Levels one temporal page covers, and the subtree it takes to earn one.
+///
+/// Smaller than the hierarchy's, because a temporal entry is five times the
+/// size of a hierarchy entry: a node's samples at a stride of 1000 are ~160
+/// bytes against 32. With the hierarchy's rule a 20M-point cloud (1,230 nodes,
+/// depth 5 — our trees are wide and shallow) put 194 KB of its 195 KB index in
+/// the root page, against the spec's advice of 4-16 KB.
+const TEMPORAL_PAGE_LEVELS: u32 = 2;
+const TEMPORAL_MIN_PAGE_NODES: usize = 8;
+
 struct NodeRef {
     offset: u64,
     size: u64,
     count: u64,
+    /// The node's sampled GPS times, for the temporal index. Empty when the
+    /// cloud has no time.
+    samples: Vec<f64>,
 }
 
 /// Generic over where the bytes go.
@@ -79,6 +103,7 @@ pub struct CopcWriter<W: Write + Seek + Send + Sync + 'static> {
     points: u64,
     depth: u32,
     gps_time: [f64; 2],
+    points_by_return: [u64; 15],
     vlr_count: u32,
     offset_to_point_data: u32,
     /// Whether the projection went in as WKT, which the header has to agree
@@ -180,6 +205,7 @@ impl<W: Write + Seek + Send + Sync + 'static> CopcWriter<W> {
             evlr_count: 1,
             generator: options.generator.clone(),
             wkt,
+            gps_adjusted: options.gps_adjusted,
             creation: options.creation,
             points_by_return: [0; 15],
         };
@@ -206,6 +232,7 @@ impl<W: Write + Seek + Send + Sync + 'static> CopcWriter<W> {
             points: 0,
             depth: 0,
             gps_time: [f64::INFINITY, f64::NEG_INFINITY],
+            points_by_return: [0; 15],
             vlr_count: vlrs.len() as u32,
             offset_to_point_data,
             wkt: wkt_bit,
@@ -228,8 +255,13 @@ impl<W: Write + Seek + Send + Sync + 'static> CopcWriter<W> {
             )));
         }
 
-        for record in node.records.chunks_exact(stride) {
-            let time = f64::from_le_bytes(record[at::GPS_TIME..at::GPS_TIME + 8].try_into().unwrap());
+        count_returns(&node.records, stride, &mut self.points_by_return);
+
+        let time_of = |record: &[u8]| {
+            f64::from_le_bytes(record[at::GPS_TIME..at::GPS_TIME + 8].try_into().unwrap())
+        };
+        let mut times: Vec<f64> = node.records.chunks_exact(stride).map(time_of).collect();
+        for &time in &times {
             if time < self.gps_time[0] {
                 self.gps_time[0] = time;
             }
@@ -238,12 +270,38 @@ impl<W: Write + Seek + Send + Sync + 'static> CopcWriter<W> {
             }
         }
 
+        // The temporal index samples a node in time order, so the node has to
+        // BE in time order. Which points a node holds is the builder's
+        // decision; their order inside the chunk is nobody's, and nothing that
+        // reads a COPC node reads less than all of it. Stable, so points that
+        // share a time keep the builder's order.
+        let mut sorted = None;
+        let samples = if self.options.has_gps_time {
+            if times.windows(2).any(|w| w[1] < w[0]) {
+                let mut order: Vec<usize> = (0..times.len()).collect();
+                order.sort_by(|&a, &b| times[a].total_cmp(&times[b]));
+                let mut records = Vec::with_capacity(node.records.len());
+                for &i in &order {
+                    records.extend_from_slice(&node.records[i * stride..(i + 1) * stride]);
+                }
+                times = order.iter().map(|&i| times[i]).collect();
+                sorted = Some(records);
+            }
+            sample_times(&times, DEFAULT_TEMPORAL_STRIDE)
+        } else {
+            Vec::new()
+        };
+        let records = sorted.as_deref().unwrap_or(&node.records);
+
         self.compressor
-            .compress_many(&node.records)
+            .compress_many(records)
             .map_err(|e| Error::Codec(format!("compressing {}: {e}", node.key.ept_name())))?;
-        self.compressor
-            .finish_current_chunk()
-            .map_err(|e| Error::Codec(format!("closing the chunk for {}: {e}", node.key.ept_name())))?;
+        self.compressor.finish_current_chunk().map_err(|e| {
+            Error::Codec(format!(
+                "closing the chunk for {}: {e}",
+                node.key.ept_name()
+            ))
+        })?;
 
         let now = self.compressor.get_mut().stream_position()?;
         self.nodes.push((
@@ -252,6 +310,7 @@ impl<W: Write + Seek + Send + Sync + 'static> CopcWriter<W> {
                 offset: self.at,
                 size: now - self.at,
                 count,
+                samples,
             },
         ));
         self.at = now;
@@ -276,6 +335,7 @@ impl<W: Write + Seek + Send + Sync + 'static> CopcWriter<W> {
             points,
             depth,
             gps_time,
+            points_by_return,
             vlr_count,
             offset_to_point_data,
             wkt,
@@ -300,6 +360,29 @@ impl<W: Write + Seek + Send + Sync + 'static> CopcWriter<W> {
                 pages,
             ),
         )?;
+
+        // The temporal index, when there is time to index. Its pages hold
+        // absolute offsets too, and they start after its own header.
+        let has_time = options.has_gps_time && gps_time[0].is_finite() && gps_time[1] > gps_time[0];
+        let mut evlr_count = 1;
+        if has_time {
+            let temporal_at = file.stream_position()?;
+            let payload_at = temporal_at + super::las_write::EVLR_HEADER_SIZE as u64;
+            let payload = build_temporal(&nodes, payload_at);
+            write_evlr(
+                &mut file,
+                &OutVlr::new(
+                    TEMPORAL_USER_ID,
+                    TEMPORAL_RECORD_ID,
+                    "COPC temporal index",
+                    payload,
+                ),
+            )?;
+            evlr_count = 2;
+        }
+
+        // Preserve the appended length before seeking back to patch metadata.
+        let bytes = file.stream_position()?;
 
         // Now the copc VLR can be filled in: it names the root page, which did
         // not exist until a moment ago.
@@ -336,16 +419,13 @@ impl<W: Write + Seek + Send + Sync + 'static> CopcWriter<W> {
             offset_to_point_data,
             vlr_count,
             evlr_offset,
-            evlr_count: 1,
+            evlr_count,
             generator: options.generator.clone(),
             wkt,
+            gps_adjusted: options.gps_adjusted,
             creation: options.creation,
-            points_by_return: [0; 15],
+            points_by_return,
         };
-        // The length, before the header patch seeks away and back: everything
-        // written so far was appended, so the position IS the size — and a
-        // `Cursor<Vec<u8>>` has no metadata to ask.
-        let bytes = file.stream_position()?;
         patch_header(&mut file, &header)?;
         file.flush()?;
 
@@ -368,80 +448,93 @@ impl<W: Write + Seek + Send + Sync + 'static> CopcWriter<W> {
 /// Children before parents, because a page reference has to carry the offset of
 /// a page that already exists.
 fn build_pages(nodes: &[(OctreeKey, NodeRef)], base: u64) -> (Vec<u8>, (u64, u64)) {
-    let index: HashMap<OctreeKey, &NodeRef> =
-        nodes.iter().map(|(key, node)| (*key, node)).collect();
-
-    // Every key the hierarchy will describe, WRITTEN OR NOT. The parent chain
-    // is walked up from each written node, because out of core the build can
-    // produce a cell's subtree without ever producing the node above it — the
-    // coarse levels come from a sample of the whole cloud, and a sample can
-    // miss a cell that later turns out to hold points. A hierarchy is a tree
-    // reached from its root, so a gap in the chain does not lose one entry, it
-    // loses the whole subtree under it.
-    let mut children: HashMap<OctreeKey, Vec<OctreeKey>> = HashMap::new();
-    let mut all: HashSet<OctreeKey> = index.keys().copied().collect();
-    let mut pending: Vec<OctreeKey> = index.keys().copied().collect();
-    while let Some(key) = pending.pop() {
-        if let Some(parent) = key.parent() {
-            children.entry(parent).or_default().push(key);
-            if all.insert(parent) {
-                pending.push(parent);
-            }
-        }
-    }
-    for list in children.values_mut() {
-        list.sort();
-    }
-
-    // Subtree sizes, so the cut can ask whether a page is worth it.
-    let mut sizes: HashMap<OctreeKey, usize> = HashMap::new();
-    let mut order: Vec<OctreeKey> = all.iter().copied().collect();
-    order.sort_by_key(|key| std::cmp::Reverse(key.level));
-    for key in order {
-        let own = 1 + children
-            .get(&key)
-            .map(|list| list.iter().map(|c| sizes.get(c).copied().unwrap_or(0)).sum())
-            .unwrap_or(0);
-        sizes.insert(key, own);
-    }
-
+    let tree = Tree::of(nodes);
     let mut buffer = Vec::new();
-    // THE SHALLOWEST node, not the first one written. In core the builder emits
-    // a parent before its children and the two are the same node; out of core
-    // it builds each cell's subtree first and fills in the levels above them
-    // afterwards, so the first arrival is several levels down. Taking it as the
-    // root produced a file whose hierarchy described one subtree and dropped
-    // every other node — on a 241M-point cloud, 181 entries out of 18,545 and
-    // 0.98% of the points reachable, with the points themselves all present and
-    // correct in the chunks nothing pointed at.
-    let root_key = all
-        .iter()
-        .copied()
-        .min_by_key(|key| (key.level, key.x, key.y, key.z))
-        .unwrap_or(OctreeKey::ROOT);
-    let root = emit_page(root_key, &index, &children, &sizes, base, &mut buffer);
+    let root = emit_page(tree.root, &tree, base, &mut buffer);
     (buffer, root)
 }
 
+/// The shape both indexes are cut from: every key, its children, and how many
+/// keys sit under each.
+struct Tree<'a> {
+    index: HashMap<OctreeKey, &'a NodeRef>,
+    children: HashMap<OctreeKey, Vec<OctreeKey>>,
+    sizes: HashMap<OctreeKey, usize>,
+    /// Deepest first, so a fold over it sees children before parents.
+    bottom_up: Vec<OctreeKey>,
+    root: OctreeKey,
+}
+
+impl<'a> Tree<'a> {
+    fn of(nodes: &'a [(OctreeKey, NodeRef)]) -> Self {
+        let index: HashMap<OctreeKey, &NodeRef> =
+            nodes.iter().map(|(key, node)| (*key, node)).collect();
+
+        // Every key the hierarchy will describe, WRITTEN OR NOT.
+        let children = children_with_ancestors(index.keys().copied());
+        let all: HashSet<OctreeKey> = index.keys().chain(children.keys()).copied().collect();
+
+        // Subtree sizes, so the cut can ask whether a page is worth it.
+        let mut sizes: HashMap<OctreeKey, usize> = HashMap::new();
+        let mut bottom_up: Vec<OctreeKey> = all.iter().copied().collect();
+        bottom_up.sort_by_key(|key| (std::cmp::Reverse(key.level), key.x, key.y, key.z));
+        for key in &bottom_up {
+            let own = 1 + children
+                .get(key)
+                .map(|list| {
+                    list.iter()
+                        .map(|c| sizes.get(c).copied().unwrap_or(0))
+                        .sum()
+                })
+                .unwrap_or(0);
+            sizes.insert(*key, own);
+        }
+
+        // THE SHALLOWEST node, not the first one written. In core the builder emits
+        // a parent before its children and the two are the same node; out of core
+        // it builds each cell's subtree first and fills in the levels above them
+        // afterwards, so the first arrival is several levels down. Taking it as the
+        // root produced a file whose hierarchy described one subtree and dropped
+        // every other node — on a 241M-point cloud, 181 entries out of 18,545 and
+        // 0.98% of the points reachable, with the points themselves all present and
+        // correct in the chunks nothing pointed at.
+        let root = all
+            .iter()
+            .copied()
+            .min_by_key(|key| (key.level, key.x, key.y, key.z))
+            .unwrap_or(OctreeKey::ROOT);
+
+        Self {
+            index,
+            children,
+            sizes,
+            bottom_up,
+            root,
+        }
+    }
+
+    /// Whether `node`, reached `depth` levels below the top of its page, gets a
+    /// page of its own: deep enough, and with enough under it to be worth a
+    /// request.
+    fn splits(&self, node: OctreeKey, depth: u32, levels: u32, min_nodes: usize) -> bool {
+        depth >= levels && self.sizes.get(&node).copied().unwrap_or(1) >= min_nodes
+    }
+}
+
 /// Serialize the page rooted at `key`, and every page below it.
-fn emit_page(
-    key: OctreeKey,
-    index: &HashMap<OctreeKey, &NodeRef>,
-    children: &HashMap<OctreeKey, Vec<OctreeKey>>,
-    sizes: &HashMap<OctreeKey, usize>,
-    base: u64,
-    buffer: &mut Vec<u8>,
-) -> (u64, u64) {
+fn emit_page(key: OctreeKey, tree: &Tree, base: u64, buffer: &mut Vec<u8>) -> (u64, u64) {
+    let Tree {
+        index, children, ..
+    } = tree;
     let mut entries: Vec<[u8; COPC_ENTRY_SIZE]> = Vec::new();
     let mut queue = vec![(key, 0u32)];
 
     while let Some((node, depth)) = queue.pop() {
-        let subtree = sizes.get(&node).copied().unwrap_or(1);
-        if depth >= PAGE_LEVELS && subtree >= MIN_PAGE_NODES {
+        if tree.splits(node, depth, PAGE_LEVELS, MIN_PAGE_NODES) {
             // Deep enough, and big enough to be worth a request: this subtree
             // gets its own page, which has to exist before this one can point
             // at it.
-            let (offset, size) = emit_page(node, index, children, sizes, base, buffer);
+            let (offset, size) = emit_page(node, tree, base, buffer);
             entries.push(entry(node, offset, size, -1));
             continue;
         }
@@ -468,6 +561,109 @@ fn emit_page(
         buffer.extend_from_slice(e);
     }
     (offset, (entries.len() * COPC_ENTRY_SIZE) as u64)
+}
+
+/// Serialize the temporal index: its header, then pages, children before
+/// parents for the same reason as the hierarchy's.
+fn build_temporal(nodes: &[(OctreeKey, NodeRef)], payload_at: u64) -> Vec<u8> {
+    let tree = Tree::of(nodes);
+
+    // Each subtree's time range, folded up from the leaves. A page pointer
+    // MUST carry the exact range of everything under it (spec §9.3): a viewer
+    // that trusts a range too narrow drops points that are there.
+    let mut ranges: HashMap<OctreeKey, (f64, f64)> = HashMap::new();
+    for key in &tree.bottom_up {
+        let mut range = tree
+            .index
+            .get(key)
+            .and_then(|n| Some((*n.samples.first()?, *n.samples.last()?)))
+            .unwrap_or((f64::INFINITY, f64::NEG_INFINITY));
+        for child in tree.children.get(key).into_iter().flatten() {
+            if let Some(&(lo, hi)) = ranges.get(child) {
+                range = (range.0.min(lo), range.1.max(hi));
+            }
+        }
+        ranges.insert(*key, range);
+    }
+
+    let base = payload_at + TEMPORAL_HEADER_SIZE as u64;
+    let mut buffer = Vec::new();
+    let mut pages = 0u32;
+    let mut node_count = 0u32;
+    let (root_offset, root_size) = emit_temporal_page(
+        tree.root,
+        &tree,
+        &ranges,
+        base,
+        &mut buffer,
+        &mut pages,
+        &mut node_count,
+    );
+
+    let header = TemporalHeader {
+        stride: DEFAULT_TEMPORAL_STRIDE,
+        node_count,
+        page_count: pages,
+        root_page_offset: root_offset,
+        root_page_size: root_size,
+    };
+    let mut payload = header.to_bytes().to_vec();
+    payload.extend_from_slice(&buffer);
+    payload
+}
+
+fn emit_temporal_page(
+    key: OctreeKey,
+    tree: &Tree,
+    ranges: &HashMap<OctreeKey, (f64, f64)>,
+    base: u64,
+    buffer: &mut Vec<u8>,
+    pages: &mut u32,
+    node_count: &mut u32,
+) -> (u64, u32) {
+    let mut page = Vec::new();
+    // Breadth first, which the spec recommends and a reader scanning a page
+    // for the coarse levels benefits from.
+    let mut queue = std::collections::VecDeque::from([(key, 0u32)]);
+
+    while let Some((node, depth)) = queue.pop_front() {
+        if tree.splits(node, depth, TEMPORAL_PAGE_LEVELS, TEMPORAL_MIN_PAGE_NODES) {
+            let (time_min, time_max) = ranges[&node];
+            let (offset, size) =
+                emit_temporal_page(node, tree, ranges, base, buffer, pages, node_count);
+            write_entry(
+                &mut page,
+                &TemporalEntry::Page {
+                    key: node,
+                    offset,
+                    size,
+                    time_min,
+                    time_max,
+                },
+            );
+            continue;
+        }
+        // Only nodes with points: an empty node has no times, and the spec
+        // forbids an entry with none (a zero count means a page pointer).
+        if let Some(node_ref) = tree.index.get(&node).filter(|n| !n.samples.is_empty()) {
+            write_entry(
+                &mut page,
+                &TemporalEntry::Node {
+                    key: node,
+                    samples: node_ref.samples.clone(),
+                },
+            );
+            *node_count += 1;
+        }
+        for child in tree.children.get(&node).into_iter().flatten() {
+            queue.push_back((*child, depth + 1));
+        }
+    }
+
+    let offset = base + buffer.len() as u64;
+    buffer.extend_from_slice(&page);
+    *pages += 1;
+    (offset, page.len() as u32)
 }
 
 /// One 32-byte hierarchy entry. `count` of -1 marks a page reference.

@@ -178,9 +178,21 @@ pub fn partition(
     // would divide by zero. Treating it as a single cell is right: there is
     // nothing to separate along it.
     let cell = [
-        if size[0] > 0.0 { size[0] / span } else { f64::INFINITY },
-        if size[1] > 0.0 { size[1] / span } else { f64::INFINITY },
-        if size[2] > 0.0 { size[2] / span } else { f64::INFINITY },
+        if size[0] > 0.0 {
+            size[0] / span
+        } else {
+            f64::INFINITY
+        },
+        if size[1] > 0.0 {
+            size[1] / span
+        } else {
+            f64::INFINITY
+        },
+        if size[2] > 0.0 {
+            size[2] / span
+        } else {
+            f64::INFINITY
+        },
     ];
     let center = box_.center();
     let limit = options.span - 1;
@@ -239,7 +251,7 @@ pub fn stride_of(layout: &RecordLayout) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::record::{set_position, quantize};
+    use crate::record::{quantize, set_position};
 
     fn options() -> BuildOptions {
         let mut o = BuildOptions::new(
@@ -289,11 +301,17 @@ mod tests {
 
         let mut counted = 0usize;
         let mut nodes = 0usize;
-        build_subtree(input, OctreeKey::ROOT, 12, &options, &mut |node: BuiltNode| {
-            counted += node.point_count(12);
-            nodes += 1;
-            Ok(())
-        })
+        build_subtree(
+            input,
+            OctreeKey::ROOT,
+            12,
+            &options,
+            &mut |node: BuiltNode| {
+                counted += node.point_count(12);
+                nodes += 1;
+                Ok(())
+            },
+        )
         .unwrap();
 
         // Conservation is the property the whole converter rests on: sampling
@@ -327,11 +345,17 @@ mod tests {
 
         let mut nodes = 0;
         let mut counted = 0;
-        build_subtree(input, OctreeKey::ROOT, 12, &options, &mut |node: BuiltNode| {
-            nodes += 1;
-            counted += node.point_count(12);
-            Ok(())
-        })
+        build_subtree(
+            input,
+            OctreeKey::ROOT,
+            12,
+            &options,
+            &mut |node: BuiltNode| {
+                nodes += 1;
+                counted += node.point_count(12);
+                Ok(())
+            },
+        )
         .unwrap();
         assert_eq!(nodes, 1, "the whole input fits in one node");
         assert_eq!(counted, points.len());
@@ -346,11 +370,17 @@ mod tests {
 
         let mut deepest = 0;
         let mut counted = 0;
-        build_subtree(input, OctreeKey::ROOT, 12, &options, &mut |node: BuiltNode| {
-            deepest = deepest.max(node.key.level);
-            counted += node.point_count(12);
-            Ok(())
-        })
+        build_subtree(
+            input,
+            OctreeKey::ROOT,
+            12,
+            &options,
+            &mut |node: BuiltNode| {
+                deepest = deepest.max(node.key.level);
+                counted += node.point_count(12);
+                Ok(())
+            },
+        )
         .unwrap();
         assert_eq!(counted, 100);
         assert_eq!(deepest, 4);

@@ -13,7 +13,7 @@ use crate::cloud::{CloudInfo, FormatId, HierarchyStats, NodeInfo};
 use crate::error::Result;
 use crate::las::crs::las_crs;
 use crate::las::layout::{las_layout, LasLayout, LasLayoutOptions};
-use crate::las::{read_evlrs, LasHeader};
+use crate::las::{read_evlrs, LasHeader, Vlr, EVLR_HEADER_SIZE};
 use crate::octree::OctreeKey;
 use crate::source::ByteSource;
 
@@ -24,6 +24,8 @@ const OPEN_PROBE: usize = 8192;
 pub struct LasCloud {
     pub info: CloudInfo,
     pub header: LasHeader,
+    /// Projection and Extra Bytes records from the EXTENDED directory.
+    pub evlrs: Vec<Vlr>,
     pub layout: LasLayout,
     pub source: Arc<dyn ByteSource>,
 }
@@ -49,7 +51,14 @@ pub fn open(source: Arc<dyn ByteSource>, label: &str) -> Result<LasCloud> {
     info.bounds = info.tight_bounds.index_cube();
     info.scale = header.scale;
     info.offset = header.offset;
-    info.encoding = Some(if header.compressed { "laszip" } else { "uncompressed" }.to_string());
+    info.encoding = Some(
+        if header.compressed {
+            "laszip"
+        } else {
+            "uncompressed"
+        }
+        .to_string(),
+    );
     info.crs = las_crs(&header.vlrs);
     info.data_bytes = source
         .size()
@@ -76,21 +85,17 @@ pub fn open(source: Arc<dyn ByteSource>, label: &str) -> Result<LasCloud> {
         .iter()
         .find(|v| v.is("LASF_Spec", 4))
         .map(|v| v.data.clone());
-    if extra.is_none() && header.evlr_count > 0 && header.evlr_offset > 0 {
-        if let Ok(size) = source.size() {
-            if header.evlr_offset < size {
-                let len = usize::try_from(size - header.evlr_offset).unwrap_or(usize::MAX);
-                if let Ok(bytes) = source.read_at(header.evlr_offset, len) {
-                    let (evlrs, _) = read_evlrs(&bytes, header.evlr_count);
-                    extra = evlrs
-                        .iter()
-                        .find(|v| v.is("LASF_Spec", 4))
-                        .map(|v| v.data.clone());
-                    if info.crs.is_none() {
-                        info.crs = las_crs(&evlrs);
-                    }
-                }
-            }
+    let mut evlrs = Vec::new();
+    if header.evlr_count > 0 && header.evlr_offset > 0 {
+        evlrs = metadata_evlrs(source.as_ref(), &header);
+        if extra.is_none() {
+            extra = evlrs
+                .iter()
+                .find(|v| v.is("LASF_Spec", 4))
+                .map(|v| v.data.clone());
+        }
+        if info.crs.is_none() {
+            info.crs = las_crs(&evlrs);
         }
     }
 
@@ -108,9 +113,45 @@ pub fn open(source: Arc<dyn ByteSource>, label: &str) -> Result<LasCloud> {
     Ok(LasCloud {
         info,
         header,
+        evlrs,
         layout,
         source,
     })
+}
+
+/// The extended records that describe the points: projection and extra bytes.
+///
+/// Walked header by header, fetching only those payloads. The directory can
+/// also hold waveform packets, and reading to the end of the file to find a
+/// 500-byte WKT would pull all of them into memory.
+fn metadata_evlrs(source: &dyn ByteSource, header: &LasHeader) -> Vec<Vlr> {
+    /// Far above any projection string, far below a waveform block.
+    const MAX_PAYLOAD: u64 = 16 << 20;
+    let mut out = Vec::new();
+    let mut at = header.evlr_offset;
+    for _ in 0..header.evlr_count {
+        let Ok(head) = source.read_at(at, EVLR_HEADER_SIZE) else {
+            break;
+        };
+        if head.len() < EVLR_HEADER_SIZE {
+            break;
+        }
+        let mut length = [0u8; 8];
+        length.copy_from_slice(&head[20..28]);
+        let length = u64::from_le_bytes(length);
+        let wanted =
+            head[2..].starts_with(b"LASF_Projection\0") || head[2..].starts_with(b"LASF_Spec\0");
+        if wanted && length <= MAX_PAYLOAD {
+            if let Ok(bytes) = source.read_at(at, EVLR_HEADER_SIZE + length as usize) {
+                out.extend(read_evlrs(&bytes, 1).0);
+            }
+        }
+        match at.checked_add(EVLR_HEADER_SIZE as u64 + length.min(u64::MAX / 2)) {
+            Some(next) => at = next,
+            None => break,
+        }
+    }
+    out
 }
 
 impl LasCloud {

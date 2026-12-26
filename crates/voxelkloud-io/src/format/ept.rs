@@ -43,9 +43,9 @@ pub fn open_manifest(store: Arc<dyn Store>, manifest: &str, label: &str) -> Resu
     let bytes = store.open(manifest)?.read_all()?;
     let json: Value = serde_json::from_slice(&bytes)
         .map_err(|e| Error::manifest(manifest.to_string(), format!("not JSON: {e}")))?;
-    let obj = json
-        .as_object()
-        .ok_or_else(|| Error::manifest(manifest.to_string(), "the manifest is not a JSON object"))?;
+    let obj = json.as_object().ok_or_else(|| {
+        Error::manifest(manifest.to_string(), "the manifest is not a JSON object")
+    })?;
 
     // `bounds` plus `schema` is the discriminator. A Potree manifest has
     // neither, and a 3D Tiles tileset has neither.
@@ -57,7 +57,10 @@ pub fn open_manifest(store: Arc<dyn Store>, manifest: &str, label: &str) -> Resu
     let at = |i: usize| raw_bounds[i].as_f64().unwrap_or(0.0);
 
     let mut info = CloudInfo::new(FormatId::Ept, label);
-    info.version = obj.get("version").and_then(Value::as_str).map(str::to_string);
+    info.version = obj
+        .get("version")
+        .and_then(Value::as_str)
+        .map(str::to_string);
     info.point_count = obj.get("points").and_then(Value::as_u64).unwrap_or(0);
     info.bounds = Bounds::new([at(0), at(1), at(2)], [at(3), at(4), at(5)]);
     info.tight_bounds = match obj.get("boundsConforming").and_then(Value::as_array) {
@@ -116,7 +119,10 @@ pub fn open_manifest(store: Arc<dyn Store>, manifest: &str, label: &str) -> Resu
             .and_then(Value::as_str)
             .ok_or_else(|| Error::manifest(path.clone(), "field has no name"))?;
         let size = field.get("size").and_then(Value::as_u64).unwrap_or(0) as usize;
-        let type_name = field.get("type").and_then(Value::as_str).unwrap_or("unsigned");
+        let type_name = field
+            .get("type")
+            .and_then(Value::as_str)
+            .unwrap_or("unsigned");
         let Some(kind) = ept_type(type_name, size) else {
             return Err(Error::manifest(
                 path,
@@ -150,7 +156,12 @@ pub fn open_manifest(store: Arc<dyn Store>, manifest: &str, label: &str) -> Resu
     info.attributes = attributes;
     info.record_bytes = Some(stride);
 
-    if obj.get("hierarchyType").and_then(Value::as_str).unwrap_or("json") != "json" {
+    if obj
+        .get("hierarchyType")
+        .and_then(Value::as_str)
+        .unwrap_or("json")
+        != "json"
+    {
         info.warn(
             "hierarchy-type",
             "ept.json.hierarchyType",
@@ -229,9 +240,9 @@ impl EptCloud {
 
             let page: Value = serde_json::from_slice(&bytes)
                 .map_err(|e| Error::manifest(path.clone(), format!("not JSON: {e}")))?;
-            let entries = page
-                .as_object()
-                .ok_or_else(|| Error::manifest(path.clone(), "a hierarchy page must be an object"))?;
+            let entries = page.as_object().ok_or_else(|| {
+                Error::manifest(path.clone(), "a hierarchy page must be an object")
+            })?;
 
             for (name, count) in entries {
                 let Some(key) = parse_ept_key(name) else {

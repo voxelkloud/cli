@@ -53,7 +53,10 @@ impl LasLayout {
     ///
     /// [`CloudInfo`]: crate::cloud::CloudInfo
     pub fn plain(&self) -> Vec<Attribute> {
-        self.attributes.iter().map(|a| a.attribute.clone()).collect()
+        self.attributes
+            .iter()
+            .map(|a| a.attribute.clone())
+            .collect()
     }
 }
 
@@ -153,10 +156,22 @@ pub fn las_layout(options: &LasLayoutOptions<'_>) -> Result<LasLayout> {
                 kind,
                 num_elements: field.num_elements,
                 byte_offset: field.byte_offset,
-                min: field.min.clone().unwrap_or_else(|| vec![0.0; field.num_elements]),
-                max: field.max.clone().unwrap_or_else(|| vec![0.0; field.num_elements]),
-                scale: field.scale.clone().unwrap_or_else(|| vec![1.0; field.num_elements]),
-                offset: field.offset.clone().unwrap_or_else(|| vec![0.0; field.num_elements]),
+                min: field
+                    .min
+                    .clone()
+                    .unwrap_or_else(|| vec![0.0; field.num_elements]),
+                max: field
+                    .max
+                    .clone()
+                    .unwrap_or_else(|| vec![0.0; field.num_elements]),
+                scale: field
+                    .scale
+                    .clone()
+                    .unwrap_or_else(|| vec![1.0; field.num_elements]),
+                offset: field
+                    .offset
+                    .clone()
+                    .unwrap_or_else(|| vec![0.0; field.num_elements]),
                 histogram: None,
             },
             access: LasAccess::Scalar {
@@ -170,7 +185,10 @@ pub fn las_layout(options: &LasLayoutOptions<'_>) -> Result<LasLayout> {
     // "intensity" is the realistic way this happens.
     let mut duplicate: Option<String> = None;
     for (i, a) in attributes.iter().enumerate() {
-        if attributes[..i].iter().any(|b| b.attribute.name == a.attribute.name) {
+        if attributes[..i]
+            .iter()
+            .any(|b| b.attribute.name == a.attribute.name)
+        {
             duplicate = Some(a.attribute.name.clone());
             break;
         }

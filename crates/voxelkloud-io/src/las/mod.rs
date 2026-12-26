@@ -14,6 +14,7 @@
 //! was too short instead of guessing.
 
 pub mod copc;
+pub mod copc_temporal;
 pub mod crs;
 pub mod extra_bytes;
 pub mod layout;
@@ -39,7 +40,7 @@ const HEADER_SIZE_1_4: usize = 375;
 /// Fixed part of a VLR record: reserved, user id, record id, length, description.
 const VLR_HEADER_SIZE: usize = 54;
 /// Same, but the length field is 64-bit.
-const EVLR_HEADER_SIZE: usize = 60;
+pub const EVLR_HEADER_SIZE: usize = 60;
 
 /// Set in `point_data_record_format` when the point records are laszip-compressed.
 const COMPRESSED_BIT: u8 = 0x80;
@@ -131,6 +132,9 @@ impl Vlr {
 pub struct LasHeader {
     pub version_major: u8,
     pub version_minor: u8,
+    /// Global encoding bit 0: GPS time is Adjusted Standard GPS Time rather
+    /// than seconds of the GPS week.
+    pub gps_adjusted: bool,
     pub header_size: u16,
     pub offset_to_point_data: u32,
     /// Format id with the laszip compression bit already masked off.
@@ -229,6 +233,7 @@ impl LasHeader {
         let mut header = Self {
             version_major,
             version_minor,
+            gps_adjusted: u16_at(bytes, 6) & 1 != 0,
             header_size,
             offset_to_point_data,
             point_format,

@@ -58,7 +58,9 @@ fn base_type(data_type: u8) -> Option<AttributeType> {
 
 fn fixed_string(bytes: &[u8]) -> String {
     let end = bytes.iter().position(|&c| c == 0).unwrap_or(bytes.len());
-    String::from_utf8_lossy(&bytes[..end]).trim_end().to_string()
+    String::from_utf8_lossy(&bytes[..end])
+        .trim_end()
+        .to_string()
 }
 
 fn f64_at(b: &[u8], at: usize) -> f64 {

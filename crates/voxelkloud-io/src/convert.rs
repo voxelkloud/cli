@@ -18,9 +18,11 @@ use crate::cloud::FormatId;
 use crate::crs::Crs;
 use crate::error::{Error, Result};
 use crate::octree::OctreeKey;
+use crate::outlier::{filter_outliers, OutlierFilter};
 use crate::read::las_points::LasPointSource;
 use crate::read::PointSource;
 use crate::record::{output_format, RecordLayout};
+use crate::staging::StagedOutput;
 use crate::warning::Warning;
 use crate::write::copc::CopcWriter;
 use crate::write::ept::{EptEncoding, EptWriter};
@@ -81,9 +83,14 @@ pub struct ConvertOptions {
     pub scale: Option<[f64; 3]>,
     /// How much of the cloud may be held in memory before it spills to disk.
     pub memory_budget: usize,
-    /// Where spilled points go. `None` uses a directory beside the output.
+    /// Where spilled points go: a directory of our own is made inside this one
+    /// and removed afterwards. `None` spills beside the output.
     pub scratch: Option<PathBuf>,
     pub generator: String,
+    /// Drop isolated points before building the octree. `None` — the default,
+    /// for every caller but the live-capture branch of the runner — leaves
+    /// the cloud exactly as read. See `outlier.rs`.
+    pub outlier_filter: Option<OutlierFilter>,
 }
 
 impl ConvertOptions {
@@ -101,6 +108,7 @@ impl ConvertOptions {
             memory_budget: 1 << 30,
             scratch: None,
             generator: format!("voxelkloud {}", crate::VERSION),
+            outlier_filter: None,
         }
     }
 }
@@ -131,6 +139,9 @@ pub struct Scan {
     /// declare their own attribute lists and can leave it out, which on a scan
     /// with no time is eight bytes of zeros per point, or a fifth of the file.
     pub any_gps_time: bool,
+    /// Whether that time is Adjusted Standard GPS Time, per the first input
+    /// that carried any. The alternative is seconds of the GPS week.
+    pub gps_adjusted: bool,
     pub extra: usize,
     pub extra_vlr: Vec<u8>,
     /// The `LASF_Projection` records the first input that declared any carried,
@@ -173,6 +184,7 @@ pub fn scan(inputs: &[PathBuf]) -> Result<Scan> {
         any_color: false,
         any_nir: false,
         any_gps_time: false,
+        gps_adjusted: false,
         all_legacy: true,
         extra: 0,
         extra_vlr: Vec::new(),
@@ -234,9 +246,9 @@ pub fn scan(inputs: &[PathBuf]) -> Result<Scan> {
                 info.format.title()
             )));
         }
-        let header = match &cloud {
-            crate::format::Cloud::Las(las) => las.header.clone(),
-            crate::format::Cloud::Copc(copc) => copc.header.clone(),
+        let (header, evlrs) = match &cloud {
+            crate::format::Cloud::Las(las) => (las.header.clone(), &las.evlrs),
+            crate::format::Cloud::Copc(copc) => (copc.header.clone(), &copc.evlrs),
             _ => unreachable!("the format was checked above"),
         };
 
@@ -249,8 +261,21 @@ pub fn scan(inputs: &[PathBuf]) -> Result<Scan> {
         }
         out.any_color |= crate::las::point_format::las_format_has_color(header.point_format);
         out.any_nir |= matches!(header.point_format, 8 | 10);
-        out.any_gps_time |=
-            crate::las::point_format::las_format_has_gps_time(header.point_format);
+        if crate::las::point_format::las_format_has_gps_time(header.point_format) {
+            if out.any_gps_time && out.gps_adjusted != header.gps_adjusted {
+                out.warnings.push(Warning::new(
+                    "mixed-gps-time",
+                    path.display().to_string(),
+                    "This file counts GPS time from a different origin than an earlier input \
+                     (seconds of the week against Adjusted Standard GPS Time). The output \
+                     declares the first, so these points will be misdated.",
+                ));
+            }
+            if !out.any_gps_time {
+                out.gps_adjusted = header.gps_adjusted;
+            }
+            out.any_gps_time = true;
+        }
         out.all_legacy &= header.point_format <= 5;
 
         if out.crs.is_none() {
@@ -281,6 +306,7 @@ pub fn scan(inputs: &[PathBuf]) -> Result<Scan> {
                 if let Some(vlr) = header
                     .vlrs
                     .iter()
+                    .chain(evlrs)
                     .find(|v| v.is(crate::las::crs::PROJECTION_USER_ID, record_id))
                 {
                     out.projection_vlrs.push((record_id, vlr.data.clone()));
@@ -295,6 +321,7 @@ pub fn scan(inputs: &[PathBuf]) -> Result<Scan> {
         let vlr = header
             .vlrs
             .iter()
+            .chain(evlrs)
             .find(|v| v.is("LASF_Spec", 4))
             .map(|v| v.data.clone())
             .unwrap_or_default();
@@ -383,6 +410,10 @@ fn choose_quantum(scan: &Scan, requested: Option<[f64; 3]>) -> ([f64; 3], [f64; 
 
 /// Run a conversion.
 ///
+/// The output appears at `options.output` only once it is complete, replacing
+/// a cloud that was already there. A conversion that fails leaves the previous
+/// one untouched. See [`StagedOutput`] for what it refuses to replace.
+///
 /// `progress` is called with points read so far and the total the headers
 /// promised.
 pub fn convert(
@@ -391,6 +422,7 @@ pub fn convert(
 ) -> Result<ConvertReport> {
     let started = Instant::now();
     let scan = scan(&options.inputs)?;
+    let staged = StagedOutput::new(&options.output, &options.inputs)?;
     let (scale, offset, mut warnings) = choose_quantum(&scan, options.scale);
     warnings.extend(scan.warnings.clone());
 
@@ -409,9 +441,18 @@ pub fn convert(
     let layout = RecordLayout::new(format, scan.extra, scan.extra_vlr.clone(), extra_fields)?;
     let stride = layout.stride();
 
-    let cube = indexing_cube(&scan.extent);
+    // Past 1024 a node's sampling grid no longer indexes in 32 bits, and a node
+    // would hold more points than any reader wants in one request.
+    let span = options.span.clamp(2, 1024);
+    let mut cube = indexing_cube(&scan.extent);
+    if cube.longest_edge() <= 0.0 {
+        // One point, or many in the same place. A cube with no size has no
+        // spacing either, and readers rightly reject a COPC that says so.
+        let edge = f64::from(span) * scale[0].max(scale[1]).max(scale[2]);
+        cube.max = cube.min.map(|v| v + edge);
+    }
     let mut build = BuildOptions::new(cube, scale, offset);
-    build.span = options.span.max(2);
+    build.span = span;
     build.leaf_points = options.leaf_points.max(1);
 
     let write_options = WriteOptions {
@@ -423,6 +464,7 @@ pub fn convert(
         spacing: build.root_spacing(),
         span: build.span,
         has_gps_time: scan.any_gps_time,
+        gps_adjusted: scan.gps_adjusted,
         legacy_fields: scan.all_legacy,
         crs: scan.crs.clone(),
         projection_vlrs: scan.projection_vlrs.clone(),
@@ -435,22 +477,44 @@ pub fn convert(
     let expected_bytes = scan.point_count.saturating_mul(stride as u64);
     let spilled = expected_bytes > options.memory_budget as u64;
 
-    let mut writer = Writer::create(&options.output, options.format, write_options)?;
+    // The filter needs the whole cloud beside itself to count neighbours, so
+    // it only runs on the in-memory path — never silently, though: a spilled
+    // capture still gets a warning saying the noise it asked to be cleaned up
+    // was left in.
+    if spilled && options.outlier_filter.is_some() {
+        warnings.push(Warning::new(
+            "outlier-filter-skipped",
+            "capture",
+            format!(
+                "The cloud is {:.1} GB, past the {:.1} GB memory budget, so it streams to disk \
+                 instead of building in memory. The outlier filter needs every point beside \
+                 itself to count neighbours and does not run on that path — the cloud keeps \
+                 whatever isolated points it had.",
+                expected_bytes as f64 / (1 << 30) as f64,
+                options.memory_budget as f64 / (1 << 30) as f64,
+            ),
+        ));
+    }
+
+    if options.format == OutputFormat::Ept(EptEncoding::Binary) && (scan.any_nir || scan.extra > 0)
+    {
+        warnings.push(Warning::new(
+            "ept-binary-fields-dropped",
+            "schema",
+            "The ept-binary schema has no near infrared and no extra dimensions, and the inputs \
+             carry some. They are dropped; `ept` (laszip) keeps them.",
+        ));
+    }
+
+    let mut writer = Writer::create(staged.path(), options.format, write_options)?;
 
     if spilled {
-        let scratch = options.scratch.clone().unwrap_or_else(|| {
-            let parent = options
-                .output
-                .parent()
-                .filter(|p| !p.as_os_str().is_empty())
-                .map(Path::to_path_buf)
-                .unwrap_or_else(|| PathBuf::from("."));
-            parent.join(".voxelkloud-convert")
-        });
+        let beside = staged.path().parent().unwrap_or(Path::new("."));
+        let scratch = options.scratch.as_deref().unwrap_or(beside);
         let mut chunked = ChunkedBuild::new(
             build.clone(),
             stride,
-            &scratch,
+            scratch,
             expected_bytes,
             options.memory_budget,
         )?;
@@ -478,10 +542,17 @@ pub fn convert(
                 Ok(())
             },
         )?;
+        if let Some(filter) = options.outlier_filter {
+            let (filtered, warning) = filter_outliers(&all, stride, scale, offset, filter);
+            warnings.push(warning);
+            all = filtered;
+        }
         build_subtree(all, OctreeKey::ROOT, stride, &build, &mut writer)?;
     }
 
-    let (write, writer_warnings) = writer.finish()?;
+    let (mut write, writer_warnings) = writer.finish()?;
+    staged.publish()?;
+    write.path = options.output.display().to_string();
     warnings.extend(writer_warnings);
 
     Ok(ConvertReport {
@@ -562,9 +633,9 @@ impl Writer {
     fn create(path: &Path, format: OutputFormat, options: WriteOptions) -> Result<Self> {
         Ok(match format {
             OutputFormat::Copc => Self::Copc(Box::new(CopcWriter::create(path, options)?)),
-            OutputFormat::PotreeV2(encoding) => Self::Potree(Box::new(
-                PotreeWriter::create_with(path, options, encoding)?,
-            )),
+            OutputFormat::PotreeV2(encoding) => Self::Potree(Box::new(PotreeWriter::create_with(
+                path, options, encoding,
+            )?)),
             OutputFormat::Ept(encoding) => {
                 Self::Ept(Box::new(EptWriter::create(path, options, encoding)?))
             }

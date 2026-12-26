@@ -19,10 +19,10 @@ use serde_json::{json, Value};
 
 use crate::build::{BuiltNode, NodeSink};
 use crate::error::{Error, Result};
-use crate::octree::OctreeKey;
+use crate::octree::{children_with_ancestors, OctreeKey};
 use crate::record::at;
 
-use super::las_write::{projection_vlrs, write_vlr, OutHeader, OutVlr, HEADER_SIZE};
+use super::las_write::{count_returns, projection_vlrs, write_vlr, OutHeader, OutVlr, HEADER_SIZE};
 use super::{WriteOptions, WriteReport};
 
 /// How a node's points are stored.
@@ -82,24 +82,110 @@ impl EptWriter {
 
         let color = options.layout.has_color();
         let mut schema = vec![
-            SchemaField { name: "X", kind: "signed", size: 4, scale: Some(options.scale[0]), offset: Some(options.offset[0]) },
-            SchemaField { name: "Y", kind: "signed", size: 4, scale: Some(options.scale[1]), offset: Some(options.offset[1]) },
-            SchemaField { name: "Z", kind: "signed", size: 4, scale: Some(options.scale[2]), offset: Some(options.offset[2]) },
-            SchemaField { name: "Intensity", kind: "unsigned", size: 2, scale: None, offset: None },
-            SchemaField { name: "ReturnNumber", kind: "unsigned", size: 1, scale: None, offset: None },
-            SchemaField { name: "NumberOfReturns", kind: "unsigned", size: 1, scale: None, offset: None },
-            SchemaField { name: "Classification", kind: "unsigned", size: 1, scale: None, offset: None },
-            SchemaField { name: "ScanAngleRank", kind: "signed", size: 2, scale: None, offset: None },
-            SchemaField { name: "UserData", kind: "unsigned", size: 1, scale: None, offset: None },
-            SchemaField { name: "PointSourceId", kind: "unsigned", size: 2, scale: None, offset: None },
+            SchemaField {
+                name: "X",
+                kind: "signed",
+                size: 4,
+                scale: Some(options.scale[0]),
+                offset: Some(options.offset[0]),
+            },
+            SchemaField {
+                name: "Y",
+                kind: "signed",
+                size: 4,
+                scale: Some(options.scale[1]),
+                offset: Some(options.offset[1]),
+            },
+            SchemaField {
+                name: "Z",
+                kind: "signed",
+                size: 4,
+                scale: Some(options.scale[2]),
+                offset: Some(options.offset[2]),
+            },
+            SchemaField {
+                name: "Intensity",
+                kind: "unsigned",
+                size: 2,
+                scale: None,
+                offset: None,
+            },
+            SchemaField {
+                name: "ReturnNumber",
+                kind: "unsigned",
+                size: 1,
+                scale: None,
+                offset: None,
+            },
+            SchemaField {
+                name: "NumberOfReturns",
+                kind: "unsigned",
+                size: 1,
+                scale: None,
+                offset: None,
+            },
+            SchemaField {
+                name: "Classification",
+                kind: "unsigned",
+                size: 1,
+                scale: None,
+                offset: None,
+            },
+            SchemaField {
+                // Whole and fractional DEGREES, which is what the name means to
+                // every EPT reader; the record holds 0.006 degree counts.
+                name: "ScanAngleRank",
+                kind: "float",
+                size: 4,
+                scale: None,
+                offset: None,
+            },
+            SchemaField {
+                name: "UserData",
+                kind: "unsigned",
+                size: 1,
+                scale: None,
+                offset: None,
+            },
+            SchemaField {
+                name: "PointSourceId",
+                kind: "unsigned",
+                size: 2,
+                scale: None,
+                offset: None,
+            },
         ];
         if options.has_gps_time {
-            schema.push(SchemaField { name: "GpsTime", kind: "float", size: 8, scale: None, offset: None });
+            schema.push(SchemaField {
+                name: "GpsTime",
+                kind: "float",
+                size: 8,
+                scale: None,
+                offset: None,
+            });
         }
         if color {
-            schema.push(SchemaField { name: "Red", kind: "unsigned", size: 2, scale: None, offset: None });
-            schema.push(SchemaField { name: "Green", kind: "unsigned", size: 2, scale: None, offset: None });
-            schema.push(SchemaField { name: "Blue", kind: "unsigned", size: 2, scale: None, offset: None });
+            schema.push(SchemaField {
+                name: "Red",
+                kind: "unsigned",
+                size: 2,
+                scale: None,
+                offset: None,
+            });
+            schema.push(SchemaField {
+                name: "Green",
+                kind: "unsigned",
+                size: 2,
+                scale: None,
+                offset: None,
+            });
+            schema.push(SchemaField {
+                name: "Blue",
+                kind: "unsigned",
+                size: 2,
+                scale: None,
+                offset: None,
+            });
         }
         let stride = schema.iter().map(|f| f.size).sum();
 
@@ -155,10 +241,11 @@ impl EptWriter {
         out[14] = returns & 0x0f;
         out[15] = returns >> 4;
         out[16] = record[at::CLASSIFICATION];
-        out[17..19].copy_from_slice(&record[at::SCAN_ANGLE..at::SCAN_ANGLE + 2]);
-        out[19] = record[at::USER_DATA];
-        out[20..22].copy_from_slice(&record[at::POINT_SOURCE_ID..at::POINT_SOURCE_ID + 2]);
-        let mut at_out = 22;
+        let angle = i16::from_le_bytes([record[at::SCAN_ANGLE], record[at::SCAN_ANGLE + 1]]);
+        out[17..21].copy_from_slice(&(f32::from(angle) * 0.006).to_le_bytes());
+        out[21] = record[at::USER_DATA];
+        out[22..24].copy_from_slice(&record[at::POINT_SOURCE_ID..at::POINT_SOURCE_ID + 2]);
+        let mut at_out = 24;
         if self.options.has_gps_time {
             out[at_out..at_out + 8].copy_from_slice(&record[at::GPS_TIME..at::GPS_TIME + 8]);
             at_out += 8;
@@ -188,14 +275,12 @@ impl EptWriter {
             .write_to(&mut laszip_payload)
             .map_err(|e| Error::Codec(format!("laszip VLR: {e}")))?;
 
-        let mut vlrs = vec![
-            OutVlr::new(
-                crate::las::LASZIP_USER_ID,
-                crate::las::LASZIP_RECORD_ID,
-                "laszip",
-                laszip_payload,
-            ),
-        ];
+        let mut vlrs = vec![OutVlr::new(
+            crate::las::LASZIP_USER_ID,
+            crate::las::LASZIP_RECORD_ID,
+            "laszip",
+            laszip_payload,
+        )];
         let (projection, wkt) = projection_vlrs(&self.options.projection_vlrs);
         vlrs.extend(projection);
         if !self.options.layout.extra_vlr.is_empty() {
@@ -227,6 +312,9 @@ impl EptWriter {
             }
         }
 
+        let mut points_by_return = [0; 15];
+        count_returns(&node.records, stride, &mut points_by_return);
+
         let header = OutHeader {
             point_format: self.options.layout.format,
             point_size: stride as u16,
@@ -242,8 +330,9 @@ impl EptWriter {
             evlr_count: 0,
             generator: self.options.generator.clone(),
             wkt,
+            gps_adjusted: self.options.gps_adjusted,
             creation: self.options.creation,
-            points_by_return: [0; 15],
+            points_by_return,
         };
 
         let mut file = BufWriter::new(File::create(self.node_path(node.key))?);
@@ -300,7 +389,10 @@ impl EptWriter {
         });
         std::fs::write(
             self.dir.join("ept.json"),
-            format!("{}\n", serde_json::to_string_pretty(&manifest).unwrap_or_default()),
+            format!(
+                "{}\n",
+                serde_json::to_string_pretty(&manifest).unwrap_or_default()
+            ),
         )?;
 
         Ok(WriteReport {
@@ -315,22 +407,8 @@ impl EptWriter {
     /// One JSON object per page: `"level-x-y-z": count`, with `-1` for a node
     /// whose subtree continues in the page named after it.
     fn write_hierarchy(&self) -> Result<()> {
-        let mut children: HashMap<OctreeKey, Vec<OctreeKey>> = HashMap::new();
-        for key in self.counts.keys() {
-            if let Some(parent) = key.parent() {
-                children.entry(parent).or_default().push(*key);
-            }
-        }
-        for list in children.values_mut() {
-            list.sort();
-        }
-
-        let root = self
-            .counts
-            .keys()
-            .min_by_key(|k| (k.level, k.x, k.y, k.z))
-            .copied()
-            .unwrap_or(OctreeKey::ROOT);
+        let children = children_with_ancestors(self.counts.keys().copied());
+        let root = OctreeKey::ROOT;
 
         let mut pages = vec![root];
         while let Some(page_root) = pages.pop() {
@@ -358,7 +436,10 @@ impl EptWriter {
                 self.dir
                     .join("ept-hierarchy")
                     .join(format!("{}.json", page_root.ept_name())),
-                format!("{}\n", serde_json::to_string(&Value::Object(entries)).unwrap_or_default()),
+                format!(
+                    "{}\n",
+                    serde_json::to_string(&Value::Object(entries)).unwrap_or_default()
+                ),
             )?;
             pages.extend(deferred);
         }
@@ -372,7 +453,9 @@ fn directory_size(dir: &Path) -> u64 {
         return 0;
     };
     for entry in entries.flatten() {
-        let Ok(kind) = entry.file_type() else { continue };
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
         if kind.is_dir() {
             total += directory_size(&entry.path());
         } else if let Ok(meta) = entry.metadata() {

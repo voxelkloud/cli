@@ -26,6 +26,7 @@ use std::path::{Path, PathBuf};
 use crate::error::{Error, Result};
 use crate::octree::{child_index, OctreeKey};
 use crate::record::{dequantize, position};
+use crate::staging::TempDir;
 
 use super::{build_subtree, partition, BuildOptions, BuiltNode, NodeSink};
 
@@ -46,7 +47,9 @@ pub struct ChunkedBuild {
     options: BuildOptions,
     stride: usize,
     level: u32,
-    dir: PathBuf,
+    /// Ours alone, inside the directory the caller named. Removed on drop, so
+    /// a build that fails leaves nothing for the next one to append to.
+    dir: TempDir,
     /// Buffered records per cell, flushed to its file when they grow.
     pending: BTreeMap<OctreeKey, Vec<u8>>,
     pending_bytes: usize,
@@ -54,7 +57,8 @@ pub struct ChunkedBuild {
 }
 
 impl ChunkedBuild {
-    /// `expected_bytes` is the size of the whole cloud in canonical records;
+    /// `dir` is where to spill: a directory of our own is made inside it, and
+    /// nothing else in it is touched. `expected_bytes` is the size of the whole cloud in canonical records;
     /// the level is chosen from it.
     pub fn new(
         options: BuildOptions,
@@ -63,7 +67,6 @@ impl ChunkedBuild {
         expected_bytes: u64,
         memory_budget: usize,
     ) -> Result<Self> {
-        std::fs::create_dir_all(dir)?;
         let target = (memory_budget as f64 * CELL_FRACTION).max(1.0);
         let mut level = 0u32;
         while level < 4 && (expected_bytes as f64) / 8f64.powi(level as i32) > target {
@@ -76,7 +79,7 @@ impl ChunkedBuild {
             options,
             stride,
             level,
-            dir: dir.to_path_buf(),
+            dir: TempDir::new_in(dir)?,
             pending: BTreeMap::new(),
             pending_bytes: 0,
             counts: BTreeMap::new(),
@@ -126,7 +129,7 @@ impl ChunkedBuild {
     }
 
     fn path(&self, key: OctreeKey) -> PathBuf {
-        self.dir.join(format!("{}.bin", key.ept_name()))
+        self.dir.path().join(format!("{}.bin", key.ept_name()))
     }
 
     /// Build every cell, then the levels above them.
@@ -172,9 +175,15 @@ impl ChunkedBuild {
 
         // Levels 0..K, from the survivors. At K the recursion stops and hands
         // the bucket over whole — its descendants are already written.
-        build_top(top, OctreeKey::ROOT, self.stride, &self.options, self.level, sink)?;
+        build_top(
+            top,
+            OctreeKey::ROOT,
+            self.stride,
+            &self.options,
+            self.level,
+            sink,
+        )?;
 
-        std::fs::remove_dir_all(&self.dir).ok();
         Ok(())
     }
 }

@@ -145,7 +145,11 @@ fn parse(json: &Value, label: &str) -> Result<(CloudInfo, PotreeMetadata, Option
     let hierarchy = obj.get("hierarchy");
     let metadata = PotreeMetadata {
         version: version.to_string(),
-        name: obj.get("name").and_then(Value::as_str).unwrap_or("").to_string(),
+        name: obj
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string(),
         description: obj
             .get("description")
             .and_then(Value::as_str)
@@ -234,9 +238,10 @@ fn parse(json: &Value, label: &str) -> Result<(CloudInfo, PotreeMetadata, Option
             max: numbers(raw.get("max"), num_elements, 0.0),
             scale: numbers(raw.get("scale"), num_elements, 1.0),
             offset: numbers(raw.get("offset"), num_elements, 0.0),
-            histogram: raw.get("histogram").and_then(Value::as_array).map(|h| {
-                h.iter().map(|v| v.as_u64().unwrap_or(0)).collect()
-            }),
+            histogram: raw
+                .get("histogram")
+                .and_then(Value::as_array)
+                .map(|h| h.iter().map(|v| v.as_u64().unwrap_or(0)).collect()),
         });
     }
 
@@ -247,7 +252,10 @@ fn parse(json: &Value, label: &str) -> Result<(CloudInfo, PotreeMetadata, Option
     // Tight bounds come from the position attribute's own domain, which is in
     // absolute CRS units. Potree's `boundingBox` is the cubic indexing volume
     // and on autzen it is 22x taller than the points.
-    info.tight_bounds = match info.attribute("position").or_else(|| info.attribute("POSITION_CARTESIAN")) {
+    info.tight_bounds = match info
+        .attribute("position")
+        .or_else(|| info.attribute("POSITION_CARTESIAN"))
+    {
         Some(p) if p.num_elements == 3 && p.min.len() == 3 && p.max.len() == 3 => Bounds::new(
             [p.min[0], p.min[1], p.min[2]],
             [p.max[0], p.max[1], p.max[2]],
@@ -273,11 +281,7 @@ fn vec3(value: Option<&Value>) -> Option<[f64; 3]> {
     if array.len() < 3 {
         return None;
     }
-    Some([
-        array[0].as_f64()?,
-        array[1].as_f64()?,
-        array[2].as_f64()?,
-    ])
+    Some([array[0].as_f64()?, array[1].as_f64()?, array[2].as_f64()?])
 }
 
 fn numbers(value: Option<&Value>, n: usize, fill: f64) -> Vec<f64> {

@@ -47,10 +47,27 @@ pub struct CopcCloud {
 /// that simply is not COPC, because that is how [`super::open_las_like`] tells
 /// the two apart.
 pub fn open(source: Arc<dyn ByteSource>, label: &str) -> Result<CopcCloud> {
-    let head = source.read_prefix(OPEN_PROBE)?;
-    let header = LasHeader::read(&head)?;
+    let mut head = source.read_prefix(OPEN_PROBE)?;
+    let mut header = LasHeader::read(&head)?;
+    // The copc VLR comes first by spec, so this only widens for a file already
+    // known to be COPC: a long WKT or many Extra Bytes descriptors would
+    // otherwise be lost without a word.
+    if !header.vlrs_complete
+        && header.offset_to_point_data as usize > head.len()
+        && header
+            .vlrs
+            .iter()
+            .any(|v| v.is(COPC_USER_ID, COPC_INFO_RECORD_ID))
+    {
+        head = source.read_prefix(header.offset_to_point_data as usize)?;
+        header = LasHeader::read(&head)?;
+    }
 
-    let Some(vlr) = header.vlrs.iter().find(|v| v.is(COPC_USER_ID, COPC_INFO_RECORD_ID)) else {
+    let Some(vlr) = header
+        .vlrs
+        .iter()
+        .find(|v| v.is(COPC_USER_ID, COPC_INFO_RECORD_ID))
+    else {
         return Err(Error::not_format(
             "COPC",
             if header.vlrs_complete {
@@ -73,9 +90,19 @@ pub fn open(source: Arc<dyn ByteSource>, label: &str) -> Result<CopcCloud> {
     info.scale = header.scale;
     info.offset = header.offset;
     info.spacing = Some(copc.spacing);
-    info.encoding = Some(if header.compressed { "laszip" } else { "uncompressed" }.to_string());
+    info.encoding = Some(
+        if header.compressed {
+            "laszip"
+        } else {
+            "uncompressed"
+        }
+        .to_string(),
+    );
     info.crs = las_crs(&header.vlrs);
-    info.data_bytes = source.size().ok().map(|size| size.saturating_sub(u64::from(header.offset_to_point_data)));
+    info.data_bytes = source
+        .size()
+        .ok()
+        .map(|size| size.saturating_sub(u64::from(header.offset_to_point_data)));
 
     // The Extra Bytes VLR is what makes an unnamed dimension readable. It sits
     // in the same 8 KiB as everything else.

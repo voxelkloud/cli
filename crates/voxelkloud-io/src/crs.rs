@@ -127,7 +127,9 @@ impl Crs {
 
 /// `EPSG:1234` and nothing else.
 fn epsg_only(raw: &str) -> Option<u32> {
-    let rest = raw.strip_prefix("EPSG:").or_else(|| raw.strip_prefix("epsg:"))?;
+    let rest = raw
+        .strip_prefix("EPSG:")
+        .or_else(|| raw.strip_prefix("epsg:"))?;
     if rest.is_empty() || !rest.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
@@ -152,7 +154,8 @@ fn looks_like_wkt(raw: &str) -> bool {
 /// `PROJCS` (or `GEOGCS`, when there is no projected system), brackets matched,
 /// and the authority that closes *that* node.
 pub fn horizontal_epsg(wkt: &str) -> Option<u32> {
-    let node = first_node(wkt, &["PROJCS", "PROJCRS"]).or_else(|| first_node(wkt, &["GEOGCS", "GEOGCRS"]))?;
+    let node = first_node(wkt, &["PROJCS", "PROJCRS"])
+        .or_else(|| first_node(wkt, &["GEOGCS", "GEOGCRS"]))?;
     direct_authority_in(node)
 }
 

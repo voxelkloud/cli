@@ -125,13 +125,11 @@ fn print(out: &Output, info: &CloudInfo, hierarchy: Option<&HierarchyStats>) {
     let cube = info.bounds.longest_edge();
     if cube > 0.0 && !info.tight_bounds.is_empty() {
         let extent = info.tight_bounds.size();
-        let axis = (0..3)
-            .filter(|i| extent[*i] > 0.0)
-            .max_by(|a, b| {
-                (cube / extent[*a])
-                    .partial_cmp(&(cube / extent[*b]))
-                    .unwrap_or(std::cmp::Ordering::Equal)
-            });
+        let axis = (0..3).filter(|i| extent[*i] > 0.0).max_by(|a, b| {
+            (cube / extent[*a])
+                .partial_cmp(&(cube / extent[*b]))
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
         match axis {
             Some(i) if cube / extent[i] > 1.05 => out.field(
                 "index cube",
@@ -196,7 +194,11 @@ fn print(out: &Output, info: &CloudInfo, hierarchy: Option<&HierarchyStats>) {
     };
 
     out.line("");
-    out.heading(&format!("hierarchy  {} nodes, depth {}", count(stats.nodes), stats.depth));
+    out.heading(&format!(
+        "hierarchy  {} nodes, depth {}",
+        count(stats.nodes),
+        stats.depth
+    ));
     if stats.hierarchy_requests > 0 {
         out.field(
             "index size",
@@ -204,7 +206,11 @@ fn print(out: &Output, info: &CloudInfo, hierarchy: Option<&HierarchyStats>) {
                 "{} in {} read{}",
                 bytes(stats.hierarchy_bytes),
                 stats.hierarchy_requests,
-                if stats.hierarchy_requests == 1 { "" } else { "s" }
+                if stats.hierarchy_requests == 1 {
+                    ""
+                } else {
+                    "s"
+                }
             ),
         );
     }

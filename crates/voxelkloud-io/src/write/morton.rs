@@ -70,12 +70,12 @@ pub fn encode_position(x: u32, y: u32, z: u32) -> [u8; 16] {
 /// One 8-byte morton colour record. Same structure, two codes and 16 bits a
 /// channel.
 pub fn encode_color(r: u16, g: u16, b: u16) -> [u8; 8] {
-    let low = interleave(u32::from(r) & 0xff, u32::from(g) & 0xff, u32::from(b) & 0xff);
-    let high = interleave(
-        u32::from(r >> 8),
-        u32::from(g >> 8),
-        u32::from(b >> 8),
+    let low = interleave(
+        u32::from(r) & 0xff,
+        u32::from(g) & 0xff,
+        u32::from(b) & 0xff,
     );
+    let high = interleave(u32::from(r >> 8), u32::from(g >> 8), u32::from(b >> 8));
 
     let mc1 = low | ((high & 0xff) << 24);
     let mc0 = high >> 8;

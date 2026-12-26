@@ -61,7 +61,12 @@ pub struct RecordLayout {
 }
 
 impl RecordLayout {
-    pub fn new(format: u8, extra: usize, extra_vlr: Vec<u8>, extra_fields: Vec<ExtraByteField>) -> Result<Self> {
+    pub fn new(
+        format: u8,
+        extra: usize,
+        extra_vlr: Vec<u8>,
+        extra_fields: Vec<ExtraByteField>,
+    ) -> Result<Self> {
         if !(6..=8).contains(&format) {
             return Err(Error::Unsupported(format!(
                 "the converter writes point formats 6, 7 and 8; {format} was asked for"
@@ -195,10 +200,13 @@ impl RecordConverter {
         let legacy = format <= 5;
         let dimensions = crate::las::point_format::las_dimensions(format)?;
         let find = |name: &str| {
-            dimensions.iter().find(|d| d.name == name).map(|d| match d.access {
-                LasAccess::Scalar { at } => at,
-                LasAccess::Bits { at, .. } => at,
-            })
+            dimensions
+                .iter()
+                .find(|d| d.name == name)
+                .map(|d| match d.access {
+                    LasAccess::Scalar { at } => at,
+                    LasAccess::Bits { at, .. } => at,
+                })
         };
 
         Ok(Self {
@@ -310,7 +318,9 @@ impl RecordConverter {
 
         if self.layout.has_color() {
             match self.src.rgb {
-                Some(at_rgb) => out[at::RGB..at::RGB + 6].copy_from_slice(&source[at_rgb..at_rgb + 6]),
+                Some(at_rgb) => {
+                    out[at::RGB..at::RGB + 6].copy_from_slice(&source[at_rgb..at_rgb + 6])
+                }
                 // An input with no colour, merged with one that has it. White
                 // rather than black: a black point reads as a shadow, and the
                 // difference between "no colour here" and "this is dark" would
@@ -360,7 +370,10 @@ pub fn output_format(any_color: bool, any_nir: bool) -> u8 {
 }
 
 /// The neutral attribute list for a canonical record, for a manifest to state.
-pub fn layout_attributes(layout: &RecordLayout, bounds: crate::bounds::Bounds) -> Vec<crate::attribute::Attribute> {
+pub fn layout_attributes(
+    layout: &RecordLayout,
+    bounds: crate::bounds::Bounds,
+) -> Vec<crate::attribute::Attribute> {
     let options = crate::las::layout::LasLayoutOptions {
         format: layout.format,
         point_size: layout.stride(),
@@ -397,7 +410,10 @@ mod tests {
         for value in [0.0, 1.234, -987.654, 1e6 + 0.005] {
             let q = quantize(value, 0.001, 0.0);
             let back = dequantize(q, 0.001, 0.0);
-            assert!((back - value).abs() <= 0.0005 + 1e-9, "{value} -> {q} -> {back}");
+            assert!(
+                (back - value).abs() <= 0.0005 + 1e-9,
+                "{value} -> {q} -> {back}"
+            );
         }
     }
 

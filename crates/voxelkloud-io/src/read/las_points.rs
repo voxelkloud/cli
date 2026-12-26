@@ -62,7 +62,10 @@ impl LasPointSource {
         head.truncate(read);
         let mut header = LasHeader::read(&head)?;
         if !header.vlrs_complete && (header.offset_to_point_data as usize) > head.len() {
-            let mut wider = vec![0u8; header.offset_to_point_data as usize];
+            // Clamped: the offset is a number in the file, up to 4 GiB of it.
+            let size = file.metadata()?.len();
+            let want = u64::from(header.offset_to_point_data).min(size) as usize;
+            let mut wider = vec![0u8; want];
             file.seek(SeekFrom::Start(0))?;
             let read = read_prefix(&mut file, &mut wider)?;
             wider.truncate(read);
@@ -81,8 +84,9 @@ impl LasPointSource {
                      'laszip encoded')",
                 )
             })?;
-            let vlr = LazVlr::from_buffer(record)
-                .map_err(|e| Error::Codec(format!("{}: unreadable laszip VLR: {e}", path.display())))?;
+            let vlr = LazVlr::from_buffer(record).map_err(|e| {
+                Error::Codec(format!("{}: unreadable laszip VLR: {e}", path.display()))
+            })?;
             Decoder::Laz(Box::new(
                 LasZipDecompressor::new(reader, vlr)
                     .map_err(|e| Error::Codec(format!("{}: {e}", path.display())))?,

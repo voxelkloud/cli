@@ -46,6 +46,8 @@ pub struct WriteOptions {
     /// The record always has room for it; a format that states its own
     /// attribute list can leave the field out when nothing filled it.
     pub has_gps_time: bool,
+    /// Whether that time is Adjusted Standard GPS Time rather than week time.
+    pub gps_adjusted: bool,
     /// Whether every input was a legacy LAS point format, which decides how two
     /// fields are named. See [`crate::convert::Scan::all_legacy`].
     pub legacy_fields: bool,
